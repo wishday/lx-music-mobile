@@ -44,6 +44,10 @@ export default forwardRef<DownloadSettingsModalType>((_props, ref) => {
     const isDownloaded = 'progress' in musicInfo
       ? await existsFile(musicInfo.metadata.filePath).catch(() => false)
       : await isMusicDownloaded(getMusicKey(musicInfo)).catch(() => false)
+    // 下载项的文件被外部删除时，顺手清理索引/任务，避免按钮状态残留
+    if (!isDownloaded && 'progress' in musicInfo) {
+      await deleteDownloadedMusic(musicInfo).catch(() => {})
+    }
     if (!isUnmounted.current) setDownloaded(isDownloaded)
   }
 

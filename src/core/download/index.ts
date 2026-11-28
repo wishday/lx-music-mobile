@@ -125,6 +125,7 @@ export const onDownloadUpdated = (listener: () => void) => {
 }
 
 export const getDownloadTask = (key: string) => tasks.get(key)
+export const clearDownloadTask = (key: string) => { tasks.delete(key) }
 
 let index: Record<string, DownloadRecord> | null = null
 let indexPromise: Promise<Record<string, DownloadRecord>> | null = null
@@ -156,6 +157,7 @@ export const getDownloadedRecord = async(key: string): Promise<DownloadRecord | 
   if (!await existsFile(record.filePath).catch(() => false)) {
     delete idx[key]
     void saveIndex()
+    emitUpdated()
     return null
   }
   return record
