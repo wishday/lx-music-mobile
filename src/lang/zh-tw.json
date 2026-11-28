@@ -518,5 +518,22 @@
   "version_title_latest": "🎉 目前版本已是最新 🎊",
   "version_title_new": "🌟 發現新版本 🌟",
   "version_title_unknown": "❓ 獲取最新版本資訊失敗 ❓",
-  "version_title_update": "🚀 軟體更新 🚀"
+  "version_title_update": "🚀 軟體更新 🚀",
+  "download_quality_title": "選擇下載音質",
+  "download_quality_tip": "將記住本次選擇的音質",
+  "download_start_tip": "開始下載：{name}",
+  "download_already_tip": "該歌曲已下載",
+  "download_no_quality_tip": "該歌曲沒有可用的下載音質",
+  "download_local_tip": "本地歌曲無需下載",
+  "download_permission_tip": "沒有儲存權限，無法下載",
+  "download_downloading_tip": "正在下載 {progress}%",
+  "download_success_tip": "下載完成",
+  "download_failed_tip": "下載失敗：{message}",
+  "download_settings_title": "下載設定",
+  "download_settings_save_path": "儲存位置",
+  "download_settings_change_path": "更改儲存位置",
+  "download_settings_path_changed": "儲存位置已更新",
+  "download_settings_delete": "刪除本地檔案",
+  "download_settings_delete_confirm": "確定要刪除該歌曲的本地檔案及歌詞嗎？",
+  "download_settings_deleted": "已刪除本地檔案"
 }

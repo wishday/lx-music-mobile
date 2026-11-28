@@ -3,6 +3,7 @@ import { View } from 'react-native'
 import PlayModeBtn from './PlayModeBtn'
 import MusicAddBtn from './MusicAddBtn'
 import DesktopLyricBtn from './DesktopLyricBtn'
+import DownloadBtn from './DownloadBtn' // [FORK:download]
 import CommentBtn from './CommentBtn'
 
 export default () => {
@@ -10,6 +11,8 @@ export default () => {
     <View style={styles.container}>
       <DesktopLyricBtn />
       <MusicAddBtn />
+      {/* [FORK:download] */}
+      <DownloadBtn />
       <PlayModeBtn />
       <CommentBtn />
     </View>

@@ -1,6 +1,7 @@
 // import { store } from '@/store'
 // import { getDownloadFilePath } from '@renderer/utils/music'
 
+import { getDownloadedRecord, getMusicKey } from '@/core/download' // [FORK:download]
 import {
   getMusicUrl as getOnlineMusicUrl,
   getPicUrl as getOnlinePicUrl,
@@ -18,6 +19,11 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
   //   const path = await getDownloadFilePath(musicInfo, appSetting['download.savePath'])
   //   if (path) return path
   // }
+  // [FORK:download] 优先使用已下载到本地的文件
+  if (!isRefresh) {
+    const record = await getDownloadedRecord(getMusicKey(musicInfo))
+    if (record) return record.filePath
+  }
 
   return getOnlineMusicUrl({ musicInfo: musicInfo.metadata.musicInfo, isRefresh, onToggleSource, allowToggleSource })
 }

@@ -518,5 +518,22 @@
   "version_title_latest": "🎉 The current version is already the latest 🎊",
   "version_title_new": "🌟 New version found 🌟",
   "version_title_unknown": "❓ Failed to get the latest version information ❓",
-  "version_title_update": "🚀 App update 🚀"
+  "version_title_update": "🚀 App update 🚀",
+  "download_quality_title": "Select download quality",
+  "download_quality_tip": "The selected quality will be remembered",
+  "download_start_tip": "Start downloading: {name}",
+  "download_already_tip": "This song has already been downloaded",
+  "download_no_quality_tip": "No downloadable quality is available for this song",
+  "download_local_tip": "Local songs do not need to be downloaded",
+  "download_permission_tip": "Storage permission is required to download",
+  "download_downloading_tip": "Downloading {progress}%",
+  "download_success_tip": "Download completed",
+  "download_failed_tip": "Download failed: {message}",
+  "download_settings_title": "Download settings",
+  "download_settings_save_path": "Save location",
+  "download_settings_change_path": "Change save location",
+  "download_settings_path_changed": "Save location updated",
+  "download_settings_delete": "Delete local files",
+  "download_settings_delete_confirm": "Are you sure you want to delete the local audio and lyric files of this song?",
+  "download_settings_deleted": "Local files deleted"
 }
