@@ -1,15 +1,15 @@
 name: Dev Build
 
 on:
-  # PR 合并/推送到 dev 后自动构建
+  # PR 合并/推送到 mydev 后自动构建
   push:
     branches:
-      - dev
+      - mydev
   # 手动触发：可指定要构建的 commit 与产物版本
   workflow_dispatch:
     inputs:
       commit:
-        description: '要构建的 dev 分支 commit 短 hash（留空则使用 dev 最新提交）'
+        description: '要构建的 mydev 分支 commit 短 hash（留空则使用 mydev 最新提交）'
         required: false
         type: string
         default: ''
@@ -23,7 +23,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: dev-build
+  group: mydev-build
   cancel-in-progress: false
 
 jobs:
@@ -37,10 +37,10 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
     steps:
-      - name: Check out dev branch
+      - name: Check out mydev branch
         uses: actions/checkout@v4
         with:
-          ref: dev
+          ref: mydev
           fetch-depth: 0
 
       - name: Select build commit
@@ -54,8 +54,8 @@ jobs:
             exit 1
           fi
           SHA=$(git rev-parse --verify "${TARGET}^{commit}")
-          if ! git merge-base --is-ancestor "$SHA" origin/dev; then
-            echo "::error::commit ${SHA} 不在 dev 分支的历史中"
+          if ! git merge-base --is-ancestor "$SHA" origin/mydev; then
+            echo "::error::commit ${SHA} 不在 mydev 分支的历史中"
             exit 1
           fi
           SHORT_SHA=$(git rev-parse --short=8 "$SHA")
@@ -128,7 +128,7 @@ jobs:
             echo "## Dev Build ${VERSION}"
             echo
             echo "- 版本：\`${VERSION}\`"
-            echo "- 分支：\`dev\`"
+            echo "- 分支：\`mydev\`"
             echo "- 提交：[\`${SHORT_SHA}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${BUILD_SHA})"
             echo "- 构建时间：\`$(date -u '+%Y-%m-%d %H:%M:%S UTC')\`"
             echo
