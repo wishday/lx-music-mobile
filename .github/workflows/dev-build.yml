@@ -1,0 +1,155 @@
+name: Dev Build
+
+on:
+  # PR 合并/推送到 dev 后自动构建
+  push:
+    branches:
+      - dev
+  # 手动触发：可指定要构建的 commit 与产物版本
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: '要构建的 dev 分支 commit 短 hash（留空则使用 dev 最新提交）'
+        required: false
+        type: string
+        default: ''
+      version:
+        description: '产物版本，例如 1.9.4-dev.1（留空则自动生成）'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-build
+  cancel-in-progress: false
+
+jobs:
+  Android:
+    name: Build & Release
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_STORE_FILE_BASE64: ${{ secrets.KEYSTORE_STORE_FILE_BASE64 }}
+      KEYSTORE_STORE_FILE: ${{ secrets.KEYSTORE_STORE_FILE }}
+      KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+    steps:
+      - name: Check out dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Select build commit
+        env:
+          INPUT_COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          TARGET="${INPUT_COMMIT:-HEAD}"
+          if [ "$TARGET" != "HEAD" ] && ! printf '%s' "$TARGET" | grep -Eq '^[0-9a-fA-F]{4,40}$'; then
+            echo "::error::commit 参数必须是 4-40 位十六进制短 hash"
+            exit 1
+          fi
+          SHA=$(git rev-parse --verify "${TARGET}^{commit}")
+          if ! git merge-base --is-ancestor "$SHA" origin/dev; then
+            echo "::error::commit ${SHA} 不在 dev 分支的历史中"
+            exit 1
+          fi
+          SHORT_SHA=$(git rev-parse --short=8 "$SHA")
+          git checkout --detach --force "$SHA"
+          echo "BUILD_SHA=$SHA" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          echo "构建提交: $SHORT_SHA ($SHA)"
+
+      - name: Setup Env
+        uses: ./.github/actions/setup
+
+      - name: Resolve version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          PKG_NAME=$(node -p "require('./package.json').name")
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            VERSION=$(printf '%s' "$INPUT_VERSION" | tr -cd 'A-Za-z0-9._-')
+          else
+            VERSION="${PKG_VERSION}-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "::error::version 参数无效"
+            exit 1
+          fi
+          {
+            echo "PKG_VERSION=$PKG_VERSION"
+            echo "PKG_NAME=$PKG_NAME"
+            echo "VERSION=$VERSION"
+            echo "TAG=dev-${VERSION}"
+          } >> "$GITHUB_ENV"
+          echo "产物版本: $VERSION"
+
+      - name: Build APKs
+        env:
+          DISABLE_SVG: '1'
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_STORE_FILE_BASE64 KEYSTORE_STORE_FILE KEYSTORE_KEY_ALIAS KEYSTORE_PASSWORD KEYSTORE_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::缺少签名 secret: $name"
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="android/app/$KEYSTORE_STORE_FILE"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          echo "$KEYSTORE_STORE_FILE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          (
+            cd android
+            ./gradlew assembleRelease \
+              -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
+              -PMYAPP_UPLOAD_STORE_FILE="$KEYSTORE_STORE_FILE" \
+              -PMYAPP_UPLOAD_KEY_ALIAS="$KEYSTORE_KEY_ALIAS" \
+              -PMYAPP_UPLOAD_STORE_PASSWORD="$KEYSTORE_PASSWORD" \
+              -PMYAPP_UPLOAD_KEY_PASSWORD="$KEYSTORE_KEY_PASSWORD"
+          )
+
+      - name: Prepare release assets
+        run: |
+          set -euo pipefail
+          SRC="android/app/build/outputs/apk/release"
+          mkdir -p release-assets
+          ARM64=$(ls "$SRC"/*-arm64-v8a.apk | head -n 1)
+          ARMV7=$(ls "$SRC"/*-armeabi-v7a.apk | head -n 1)
+          cp "$ARM64" "release-assets/${PKG_NAME}-${VERSION}-arm64-v8a.apk"
+          cp "$ARMV7" "release-assets/${PKG_NAME}-${VERSION}-armeabi-v7a.apk"
+          {
+            echo "## Dev Build ${VERSION}"
+            echo
+            echo "- 版本：\`${VERSION}\`"
+            echo "- 分支：\`dev\`"
+            echo "- 提交：[\`${SHORT_SHA}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${BUILD_SHA})"
+            echo "- 构建时间：\`$(date -u '+%Y-%m-%d %H:%M:%S UTC')\`"
+            echo
+            echo "### APK MD5"
+            echo '```'
+            (cd release-assets && md5sum *.apk)
+            echo '```'
+          } > release-body.md
+          cat release-body.md
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Dev Build ${{ env.VERSION }} (${{ env.SHORT_SHA }})
+          target_commitish: ${{ env.BUILD_SHA }}
+          prerelease: true
+          draft: false
+          body_path: release-body.md
+          files: |
+            release-assets/${{ env.PKG_NAME }}-${{ env.VERSION }}-arm64-v8a.apk
+            release-assets/${{ env.PKG_NAME }}-${{ env.VERSION }}-armeabi-v7a.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
