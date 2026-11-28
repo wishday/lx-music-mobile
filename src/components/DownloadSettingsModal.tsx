@@ -62,9 +62,13 @@ export default forwardRef<DownloadSettingsModalType>((_props, ref) => {
   }))
 
   const handleChangePath = () => {
-    choosePathRef.current?.show({
-      title: t('download_settings_change_path'),
-      dirOnly: true,
+    // 先关闭当前弹窗再打开目录选择，避免多个 Modal 叠加
+    alertRef.current?.setVisible(false)
+    requestAnimationFrame(() => {
+      choosePathRef.current?.show({
+        title: t('download_settings_change_path'),
+        dirOnly: true,
+      })
     })
   }
 
@@ -74,6 +78,7 @@ export default forwardRef<DownloadSettingsModalType>((_props, ref) => {
     if (isUnmounted.current) return
     setSavePath(path)
     toast(t('download_settings_path_changed'))
+    alertRef.current?.setVisible(true)
   }
 
   const handleDelete = async() => {

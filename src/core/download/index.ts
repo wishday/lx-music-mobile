@@ -4,7 +4,7 @@ import {
   handleGetOnlinePicUrl,
 } from '@/core/music/utils'
 import { getLyricInfo as getOnlineLyricInfo } from '@/core/music/online'
-import { downloadFile, existsFile, mkdir, unlink, writeFile } from '@/utils/fs'
+import { downloadFile, existsFile, mkdir, moveFile, unlink, writeFile } from '@/utils/fs'
 import { writeLyric, writeMetadata, writePic } from '@/utils/localMediaMetadata'
 import { formatMusicName, requestStoragePermission, TEMP_FILE_PATH, toast } from '@/utils/tools'
 import settingState from '@/store/setting/state'
@@ -132,14 +132,15 @@ let indexPromise: Promise<Record<string, DownloadRecord>> | null = null
 const getIndex = async(): Promise<Record<string, DownloadRecord>> => {
   if (index) return index
   if (indexPromise) return indexPromise
-  indexPromise = getData<Record<string, DownloadRecord>>(downloadIndexStorageKey).catch(() => null).then((saved) => {
+  const promise: Promise<Record<string, DownloadRecord>> = getData<Record<string, DownloadRecord>>(downloadIndexStorageKey).catch(() => null).then((saved) => {
     const result: Record<string, DownloadRecord> = saved ?? {}
     index = result
     return result
   }).finally(() => {
     indexPromise = null
   })
-  return indexPromise
+  indexPromise = promise
+  return promise
 }
 
 const saveIndex = async() => {
@@ -206,8 +207,10 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
   tasks.set(key, task)
   emitUpdated()
 
+  let tempPath = ''
   let finalPath = ''
   let lyricPath = ''
+  let moved = false
   try {
     const granted = await requestStoragePermission()
     if (!granted) throw new Error(global.i18n.t('download_permission_tip'))
@@ -235,11 +238,12 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
         if (!await existsFile(config.savePath).catch(() => false)) throw err
       }
     }
-    const baseName = sanitizeFileName(formatMusicName(settingState.setting['download.fileName'], name, singer)).slice(0, 120)
-    finalPath = await getUniqueFilePath(config.savePath, baseName, ext)
+    const baseName = sanitizeFileName(formatMusicName(settingState.setting['download.fileName'], name, singer)).slice(0, 70)
+    // 先下载到隐藏临时文件，成功后再改名，避免半成品被当成完整歌曲
+    tempPath = `${config.savePath}/.download_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
 
     toast(global.i18n.t('download_start_tip', { name }))
-    const { promise } = downloadFile(result.url, finalPath, {
+    const { promise } = downloadFile(result.url, tempPath, {
       progressInterval: 300,
       connectionTimeout: 20000,
       readTimeout: 60000,
@@ -254,7 +258,13 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
     if (downloadResult.statusCode && (downloadResult.statusCode < 200 || downloadResult.statusCode >= 300)) {
       throw new Error(`HTTP ${downloadResult.statusCode}`)
     }
-    if (!await existsFile(finalPath).catch(() => false)) throw new Error('file not found')
+    if (!await existsFile(tempPath).catch(() => false)) throw new Error('file not found')
+    // 下载完成后再确定最终文件名，尽量降低重名冲突
+    finalPath = await getUniqueFilePath(config.savePath, baseName, ext)
+    await moveFile(tempPath, finalPath)
+    tempPath = ''
+    moved = true
+    if (!await existsFile(finalPath).catch(() => false)) throw new Error('move file failed')
 
     // 写入歌曲信息
     await writeMetadata(finalPath, { name, singer, albumName }).catch(() => {})
@@ -321,7 +331,8 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
     emitUpdated()
     toast(global.i18n.t('download_success_tip'))
   } catch (err: any) {
-    if (finalPath) await unlink(finalPath).catch(() => {})
+    if (tempPath) await unlink(tempPath).catch(() => {})
+    if (moved && finalPath) await unlink(finalPath).catch(() => {})
     if (lyricPath) await unlink(lyricPath).catch(() => {})
     task.status = 'error'
     task.progress = 0

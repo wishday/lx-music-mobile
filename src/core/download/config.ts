@@ -18,7 +18,7 @@ let loadingPromise: Promise<DownloadConfig> | null = null
 export const getDownloadConfig = async(): Promise<DownloadConfig> => {
   if (config) return config
   if (loadingPromise) return loadingPromise
-  loadingPromise = getData<Partial<DownloadConfig>>(downloadConfigStorageKey).catch(() => null).then((saved) => {
+  const promise: Promise<DownloadConfig> = getData<Partial<DownloadConfig>>(downloadConfigStorageKey).catch(() => null).then((saved) => {
     const result: DownloadConfig = {
       savePath: saved?.savePath || getDefaultSavePath(),
       lastQuality: saved?.lastQuality ?? null,
@@ -28,7 +28,8 @@ export const getDownloadConfig = async(): Promise<DownloadConfig> => {
   }).finally(() => {
     loadingPromise = null
   })
-  return loadingPromise
+  loadingPromise = promise
+  return promise
 }
 
 export const updateDownloadConfig = async(patch: Partial<DownloadConfig>) => {

@@ -45,6 +45,8 @@ export default forwardRef<DownloadQualityModalType>((_props, ref) => {
     show(options) {
       optionsRef.current = options
       setQualitys(options.qualitys)
+      // 先给出最高可用音质，避免配置读取完成前点击确认无效
+      setSelected(options.qualitys[0]?.quality ?? null)
       if (visible) {
         void handleShow()
       } else {
