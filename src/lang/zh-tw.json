@@ -519,6 +519,7 @@
   "version_title_new": "🌟 發現新版本 🌟",
   "version_title_unknown": "❓ 獲取最新版本資訊失敗 ❓",
   "version_title_update": "🚀 軟體更新 🚀",
+  "download": "下載",
   "download_quality_title": "選擇下載音質",
   "download_quality_tip": "將記住本次選擇的音質",
   "download_start_tip": "開始下載：{name}",

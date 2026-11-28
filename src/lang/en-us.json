@@ -519,6 +519,7 @@
   "version_title_new": "🌟 New version found 🌟",
   "version_title_unknown": "❓ Failed to get the latest version information ❓",
   "version_title_update": "🚀 App update 🚀",
+  "download": "Download",
   "download_quality_title": "Select download quality",
   "download_quality_tip": "The selected quality will be remembered",
   "download_start_tip": "Start downloading: {name}",

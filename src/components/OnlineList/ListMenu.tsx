@@ -3,6 +3,8 @@ import { useI18n } from '@/lang'
 import Menu, { type Menus, type MenuType, type Position } from '@/components/common/Menu'
 import { hasDislike } from '@/core/dislikeList'
 import { hasMusicUrlByMusic } from '@/utils/data'
+// [FORK:download]
+import { useDownloadMenuAction } from '@/components/DownloadMenuAction'
 
 export interface SelectInfo {
   musicInfo: LX.Music.MusicInfoOnline
@@ -34,6 +36,7 @@ export type {
 
 export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, ref) => {
   const t = useI18n()
+  const { showDownload, downloadModal } = useDownloadMenuAction()
   const [visible, setVisible] = useState(false)
   const menuRef = useRef<MenuType>(null)
   const selectInfoRef = useRef<SelectInfo>(initSelectInfo as SelectInfo)
@@ -65,6 +68,8 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
       { action: 'removeCache', disabled: !has_url_cache, label: t('list_remove_cache') },
       { action: 'dislike', label: t('dislike'), disabled: hasDislike(musicInfo) },
     ]
+    // [FORK:download] 下载入口，插在“稍后播放”下面
+    menu.splice(2, 0, { action: 'download', label: t('download') })
     setMenus(menu)
     void hasUrlCache(musicInfo).then((_has_url_cache) => {
       let isUpdated = false
@@ -86,6 +91,9 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
         break
       case 'playLater':
         props.onPlayLater(selectInfo)
+        break
+      case 'download':
+        showDownload(selectInfo.musicInfo)
         break
       case 'add':
         props.onAdd(selectInfo)
@@ -109,8 +117,11 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
   }
 
   return (
-    visible
-      ? <Menu ref={menuRef} menus={menus} onPress={handleMenuPress} />
-      : null
+    <>
+      {visible
+        ? <Menu ref={menuRef} menus={menus} onPress={handleMenuPress} />
+        : null}
+      {downloadModal}
+    </>
   )
 })

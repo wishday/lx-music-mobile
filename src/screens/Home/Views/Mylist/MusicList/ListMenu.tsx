@@ -4,6 +4,8 @@ import Menu, { type Menus, type MenuType, type Position } from '@/components/com
 import { hasDislike } from '@/core/dislikeList'
 import { existsFile } from '@/utils/fs'
 import { hasMusicUrlByMusic } from '@/utils/data'
+// [FORK:download]
+import { useDownloadMenuAction } from '@/components/DownloadMenuAction'
 
 export interface SelectInfo {
   musicInfo: LX.Music.MusicInfo
@@ -45,6 +47,7 @@ const hasUrlCache = async(musicInfo: LX.Music.MusicInfo) => {
 }
 export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
   const t = useI18n()
+  const { showDownload, downloadModal } = useDownloadMenuAction()
   const [visible, setVisible] = useState(false)
   const menuRef = useRef<MenuType>(null)
   const selectInfoRef = useRef<SelectInfo>(initSelectInfo as SelectInfo)
@@ -84,6 +87,8 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       { action: 'remove', label: t('delete') },
     ]
     if (isLocal) menu.splice(5, 0, { action: 'editMetadata', disabled: !edit_metadata, label: t('edit_metadata') })
+    // [FORK:download] 下载入口，插在“稍后播放”下面
+    menu.splice(2, 0, { action: 'download', disabled: isLocal, label: t('download') })
     setMenus(menu)
     void Promise.all([isLocal ? hasEditMetadata(musicInfo) : Promise.resolve(false), hasUrlCache(musicInfo)]).then(([_edit_metadata, _has_url_cache]) => {
       // console.log(_edit_metadata)
@@ -112,6 +117,9 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       case 'playLater':
         props.onPlayLater(selectInfo)
 
+        break
+      case 'download':
+        showDownload(selectInfo.musicInfo)
         break
       case 'add':
         props.onAdd(selectInfo)
@@ -160,8 +168,11 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
   }
 
   return (
-    visible
-      ? <Menu ref={menuRef} menus={menus} onPress={handleMenuPress} />
-      : null
+    <>
+      {visible
+        ? <Menu ref={menuRef} menus={menus} onPress={handleMenuPress} />
+        : null}
+      {downloadModal}
+    </>
   )
 })
