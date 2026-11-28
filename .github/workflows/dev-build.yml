@@ -147,7 +147,10 @@ jobs:
           target_commitish: ${{ env.BUILD_SHA }}
           prerelease: true
           draft: false
+          fail_on_unmatched_files: true
           body_path: release-body.md
+          # 为历史 commit 创建 tag 时若遇到 403，可配置 RELEASE_TOKEN（PAT）
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           files: |
             release-assets/${{ env.PKG_NAME }}-${{ env.VERSION }}-arm64-v8a.apk
             release-assets/${{ env.PKG_NAME }}-${{ env.VERSION }}-armeabi-v7a.apk
