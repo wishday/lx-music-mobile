@@ -1,4 +1,4 @@
-name: Dev Build
+name: MyDev Build
 
 on:
   # PR 合并/推送到 mydev 后自动构建
