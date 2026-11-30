@@ -287,10 +287,18 @@ export const startDownload = async(
     if (!await fileExists(finalPath)) throw new Error('move file failed')
 
     if (lyric) {
-      await writeFile(targetLyricPath, lyric).catch(() => {
-        lyricPath = ''
-      })
-      if (await fileExists(targetLyricPath)) lyricPath = targetLyricPath
+      let written = false
+      try {
+        await writeFile(targetLyricPath, lyric)
+        written = await fileExists(targetLyricPath)
+      } catch {}
+      if (written) {
+        lyricPath = targetLyricPath
+      } else if (backupLyricPath) {
+        // 新歌词写入失败时恢复旧歌词，避免歌词丢失
+        await moveFile(backupLyricPath, targetLyricPath).catch(() => {})
+        backupLyricPath = ''
+      }
     }
 
     // 成功后再清理备份与旧格式文件

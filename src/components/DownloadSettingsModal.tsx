@@ -42,9 +42,12 @@ export default forwardRef<DownloadSettingsModalType>((_props, ref) => {
     const musicInfo = optionsRef.current?.musicInfo
     if (!musicInfo) return
     setDownloaded(false)
-    const isDownloaded = 'progress' in musicInfo
-      ? await existsFile(musicInfo.metadata.filePath).catch(() => false)
-      : await hasLocalDownload(musicInfo).catch(() => false)
+    let isDownloaded = false
+    if ('progress' in musicInfo) {
+      isDownloaded = await existsFile(musicInfo.metadata.filePath).catch(() => false)
+    } else if (musicInfo.source != 'local') {
+      isDownloaded = await hasLocalDownload(musicInfo).catch(() => false)
+    }
     if (!isUnmounted.current) setDownloaded(isDownloaded)
   }
 
