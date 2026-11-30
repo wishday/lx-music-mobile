@@ -83,7 +83,8 @@ export default forwardRef<DownloadSettingsModalType>((_props, ref) => {
     if (isUnmounted.current) return
     setSavePath(path)
     toast(t('download_settings_path_changed'))
-    alertRef.current?.setVisible(true)
+    // 重新扫描新目录，刷新是否已下载的状态
+    void handleShow()
   }
 
   const handleDelete = async() => {
