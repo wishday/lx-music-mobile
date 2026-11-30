@@ -4,9 +4,10 @@ import { formatMusicName } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 import { getDownloadConfig } from './config'
 
-export const AUDIO_EXTS = ['mp3', 'flac', 'aac', 'wav', 'ape', 'm4a'] as const
+// 本软件下载只会产生 mp3 / flac / ape / wav，扫描时只查这些格式
+export const AUDIO_EXTS = ['mp3', 'flac', 'wav', 'ape'] as const
 // 播放已下载歌曲时的音质优先级（越靠前越优先）
-const AUDIO_EXT_PREFERENCE = ['flac', 'ape', 'wav', 'm4a', 'aac', 'mp3']
+const AUDIO_EXT_PREFERENCE = ['flac', 'ape', 'wav', 'mp3']
 
 export interface LocalAudioFile {
   base: string
@@ -83,8 +84,8 @@ export const findLocalDownloadVersions = async(
       audios.push(...baseAudios)
       emptyStreak = 0
     } else {
-      // 已经找到过文件时连续多个空位就停止，未找到时也只扫描一小段，避免大量无效检查
-      const limit = audios.length ? 5 : 10
+      // 已找到过文件时连续 5 个空位视为版本结束；完全没找到时连续 3 个空位即可判定未下载
+      const limit = audios.length ? 5 : 3
       if (++emptyStreak >= limit) break
     }
   }
@@ -98,7 +99,22 @@ export const findLocalDownloadVersions = async(
 }
 
 export const hasLocalDownload = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
-  return (await findLocalDownloadVersions(musicInfo)).hasAudio
+  const { savePath: dir } = await getDownloadConfig()
+  const baseName = getDownloadBaseName(musicInfo)
+  let emptyStreak = 0
+  for (const base of getCandidateBases(baseName)) {
+    let hit = false
+    for (const ext of AUDIO_EXTS) {
+      if (await fileExists(getItemPath(dir, base, ext))) {
+        hit = true
+        break
+      }
+    }
+    // 只需要判断“有没有”，命中一个音频即可提前返回
+    if (hit) return true
+    if (++emptyStreak >= 3) return false
+  }
+  return false
 }
 
 export const findLocalAudioPath = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
@@ -129,12 +145,19 @@ export const getDownloadedAudioVersions = async(
   return (await findLocalDownloadVersions(musicInfo)).audios
 }
 
+// 判断某个 base 是否已被占用：命中第一个格式即可停止
+const isBaseOccupied = async(dir: string, base: string) => {
+  for (const ext of AUDIO_EXTS) {
+    if (await fileExists(getItemPath(dir, base, ext))) return true
+  }
+  return fileExists(`${dir}/${base}.lrc`)
+}
+
 // 查找第一个完全空闲（没有任何音频与歌词）且未被预留的 base
 export const reserveFreeBase = async(dir: string, baseName: string) => {
   for (const base of getCandidateBases(baseName)) {
     if (isBaseReserved(base)) continue
-    if ((await findAudiosAtBase(dir, base)).length) continue
-    if (await fileExists(`${dir}/${base}.lrc`)) continue
+    if (await isBaseOccupied(dir, base)) continue
     if (reserveBase(base)) return base
   }
   return null
