@@ -1,5 +1,5 @@
 // [FORK:download] 以文件系统为准的本地下载文件扫描与命名工具
-import { existsFile, unlink } from '@/utils/fs'
+import { existsFile } from '@/utils/fs'
 import { formatMusicName } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 import { getDownloadConfig } from './config'
@@ -14,16 +14,10 @@ export interface LocalAudioFile {
   path: string
 }
 
-export interface LocalLyricFile {
-  base: string
-  path: string
-}
-
 export interface LocalDownloadInfo {
   baseName: string
   dir: string
   audios: LocalAudioFile[]
-  lyrics: LocalLyricFile[]
   hasAudio: boolean
 }
 
@@ -81,21 +75,16 @@ export const findLocalDownloadVersions = async(
 ): Promise<LocalDownloadInfo> => {
   const { savePath: dir } = await getDownloadConfig()
   const audios: LocalAudioFile[] = []
-  const lyrics: LocalLyricFile[] = []
   let emptyStreak = 0
 
   for (const base of getCandidateBases(baseName)) {
     const baseAudios = await findAudiosAtBase(dir, base)
-    const lyricPath = `${dir}/${base}.lrc`
-    const hasLyric = await fileExists(lyricPath)
-    if (baseAudios.length) audios.push(...baseAudios)
-    if (hasLyric) lyrics.push({ base, path: lyricPath })
-
-    if (baseAudios.length || hasLyric) {
+    if (baseAudios.length) {
+      audios.push(...baseAudios)
       emptyStreak = 0
     } else {
       // 已经找到过文件时连续多个空位就停止，未找到时也只扫描一小段，避免大量无效检查
-      const limit = (audios.length || lyrics.length) ? 5 : 10
+      const limit = audios.length ? 5 : 10
       if (++emptyStreak >= limit) break
     }
   }
@@ -104,7 +93,6 @@ export const findLocalDownloadVersions = async(
     baseName,
     dir,
     audios,
-    lyrics,
     hasAudio: audios.length > 0,
   }
 }
@@ -123,6 +111,24 @@ export const findLocalAudioPath = async(musicInfo: LX.Music.MusicInfo | LX.Downl
   return audios[0].path
 }
 
+// 获取可删除的音频版本列表（已下载列表项直接使用其文件路径）
+export const getDownloadedAudioVersions = async(
+  musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
+): Promise<LocalAudioFile[]> => {
+  if ('progress' in musicInfo) {
+    const path = musicInfo.metadata.filePath
+    if (!path || !await fileExists(path)) return []
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    const dot = name.lastIndexOf('.')
+    return [{
+      base: dot > 0 ? name.slice(0, dot) : name,
+      ext: dot > 0 ? name.slice(dot + 1) : '',
+      path,
+    }]
+  }
+  return (await findLocalDownloadVersions(musicInfo)).audios
+}
+
 // 查找第一个完全空闲（没有任何音频与歌词）且未被预留的 base
 export const reserveFreeBase = async(dir: string, baseName: string) => {
   for (const base of getCandidateBases(baseName)) {
@@ -132,13 +138,6 @@ export const reserveFreeBase = async(dir: string, baseName: string) => {
     if (reserveBase(base)) return base
   }
   return null
-}
-
-export const deleteLocalDownload = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
-  const { audios, lyrics } = await findLocalDownloadVersions(musicInfo)
-  for (const audio of audios) await unlink(audio.path).catch(() => {})
-  for (const lyric of lyrics) await unlink(lyric.path).catch(() => {})
-  return { audioCount: audios.length, lyricCount: lyrics.length }
 }
 
 export const getLyricPath = (filePath: string) => filePath.replace(/\.[^./\\]+$/, '.lrc')

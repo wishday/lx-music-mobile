@@ -539,6 +539,8 @@
   "download_settings_change_path": "Change save location",
   "download_settings_path_changed": "Save location updated",
   "download_settings_delete": "Delete local files",
-  "download_settings_delete_confirm": "Are you sure you want to delete all local audio and lyric files of this song?",
+  "download_settings_delete_confirm": "Are you sure you want to delete the local audio and lyric files of this song?",
+  "download_settings_delete_select_title": "Select the audio file to delete",
+  "download_settings_delete_version_confirm": "Are you sure you want to delete {name} and its lyric file?",
   "download_settings_deleted": "Local files deleted"
 }

@@ -10,7 +10,6 @@ import { formatMusicName, requestStoragePermission, TEMP_FILE_PATH, toast } from
 import settingState from '@/store/setting/state'
 import { getDownloadConfig } from './config'
 import {
-  deleteLocalDownload,
   findLocalDownloadVersions,
   getLyricPath,
   releaseBase,
@@ -105,17 +104,10 @@ export const clearDownloadTask = (key: string) => { tasks.delete(key) }
 
 const fileExists = async(path: string) => existsFile(path).catch(() => false)
 
-// 删除该歌曲的所有本地下载文件（音频 + 歌词）
-export const deleteDownloadedMusic = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
-  if ('progress' in musicInfo) {
-    const filePath = musicInfo.metadata.filePath
-    if (filePath) {
-      await unlink(filePath).catch(() => {})
-      await unlink(getLyricPath(filePath)).catch(() => {})
-    }
-  }
-  await deleteLocalDownload(musicInfo).catch(() => {})
-  tasks.delete(getMusicKey(musicInfo))
+// 删除指定的单个版本（音频 + 同名歌词）
+export const deleteDownloadedVersion = async(filePath: string) => {
+  await unlink(filePath).catch(() => {})
+  await unlink(getLyricPath(filePath)).catch(() => {})
   emitUpdated()
 }
 
