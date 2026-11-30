@@ -83,16 +83,24 @@ export const getExtByQuality = (quality: LX.Quality): LX.Download.FileExt => {
 
 export { sanitizeFileName }
 
-const tasks = new Map<string, DownloadTaskState>()
-const listeners = new Set<() => void>()
+export type DownloadUpdateType = 'progress' | 'status' | 'files'
 
-const emitUpdated = () => {
+export interface DownloadUpdate {
+  // 关联的歌曲 key；null 表示影响范围不明确的文件变化
+  key: string | null
+  type: DownloadUpdateType
+}
+
+const tasks = new Map<string, DownloadTaskState>()
+const listeners = new Set<(update: DownloadUpdate) => void>()
+
+const emitUpdated = (update: DownloadUpdate) => {
   setImmediate(() => {
-    for (const listener of listeners) listener()
+    for (const listener of listeners) listener(update)
   })
 }
 
-export const onDownloadUpdated = (listener: () => void) => {
+export const onDownloadUpdated = (listener: (update: DownloadUpdate) => void) => {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
@@ -108,7 +116,7 @@ const fileExists = async(path: string) => existsFile(path).catch(() => false)
 export const deleteDownloadedVersion = async(filePath: string) => {
   await unlink(filePath).catch(() => {})
   await unlink(getLyricPath(filePath)).catch(() => {})
-  emitUpdated()
+  emitUpdated({ key: null, type: 'files' })
 }
 
 // 根据本地文件情况与音质扩展名确定本次写入的目标 base
@@ -151,7 +159,7 @@ export const startDownload = async(
     musicInfo,
   }
   tasks.set(key, task)
-  emitUpdated()
+  emitUpdated({ key, type: 'status' })
 
   let tempPath = ''
   let finalPath = ''
@@ -208,14 +216,14 @@ export const startDownload = async(
 
     toast(global.i18n.t('download_start_tip', { name }))
     const { promise } = downloadFile(result.url, tempPath, {
-      progressInterval: 300,
+      progressInterval: 3000,
       connectionTimeout: 20000,
       readTimeout: 60000,
       progress({ contentLength, bytesWritten }) {
         if (contentLength > 0) {
           task.progress = Math.min(99, Math.floor(bytesWritten / contentLength * 100))
         }
-        emitUpdated()
+        emitUpdated({ key, type: 'progress' })
       },
     })
     const downloadResult = await promise
@@ -302,7 +310,7 @@ export const startDownload = async(
 
     task.status = 'completed'
     task.progress = 100
-    emitUpdated()
+    emitUpdated({ key, type: 'status' })
     toast(global.i18n.t('download_success_tip'))
   } catch (err: any) {
     if (tempPath) await unlink(tempPath).catch(() => {})
@@ -314,7 +322,7 @@ export const startDownload = async(
     task.status = 'error'
     task.progress = 0
     task.errorMessage = err?.message ?? String(err)
-    emitUpdated()
+    emitUpdated({ key, type: 'status' })
     toast(global.i18n.t('download_failed_tip', { message: task.errorMessage }), 'long')
   } finally {
     if (reserved) releaseBase(reserved)

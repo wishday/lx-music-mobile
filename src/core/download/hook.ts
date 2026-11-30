@@ -8,6 +8,7 @@ import {
   getDownloadTask,
   getMusicKey,
   onDownloadUpdated,
+  type DownloadUpdate,
 } from './index'
 
 export type DownloadButtonStatus = 'idle' | 'downloading' | 'completed' | 'unsupported'
@@ -50,9 +51,35 @@ export const useDownloadButtonInfo = () => {
         setInfo(_info)
       }).catch(() => {})
     }
+    const handleDownloadUpdate = (event: DownloadUpdate) => {
+      const musicInfo = playerState.playMusicInfo.musicInfo
+      if (!musicInfo) return
+      const isLocalMusic = 'progress' in musicInfo || musicInfo.source == 'local'
+
+      if (event.type == 'progress') {
+        // 进度事件只用于当前正在下载的在线歌曲，不触发文件扫描
+        if (isLocalMusic) return
+        const key = getMusicKey(musicInfo)
+        if (event.key != null && event.key != key) return
+        const task = getDownloadTask(event.key ?? key)
+        if (task?.status != 'downloading') return
+        setInfo((prev) => {
+          if (prev.status == 'downloading' && prev.progress == task.progress) return prev
+          return { status: 'downloading', progress: task.progress }
+        })
+        return
+      }
+
+      // 状态/文件变化只处理当前歌曲，避免其他歌曲的下载/删除引发无效扫描
+      if (event.key != null) {
+        if (isLocalMusic || event.key != getMusicKey(musicInfo)) return
+      }
+      update()
+    }
+
     update()
     global.state_event.on('playMusicInfoChanged', update)
-    const off = onDownloadUpdated(update)
+    const off = onDownloadUpdated(handleDownloadUpdate)
     return () => {
       canceled = true
       global.state_event.off('playMusicInfoChanged', update)
