@@ -1,13 +1,14 @@
-// [FORK:download] 下载按钮状态 hook
+// [FORK:download] 下载按钮状态 hook（以本地文件为准）
 import { useEffect, useState } from 'react'
 import playerState from '@/store/player/state'
 import { existsFile } from '@/utils/fs'
+import { hasLocalDownload } from './localFiles'
 import {
   clearDownloadTask,
   getDownloadTask,
   getMusicKey,
-  isMusicDownloaded,
   onDownloadUpdated,
+  type DownloadUpdate,
 } from './index'
 
 export type DownloadButtonStatus = 'idle' | 'downloading' | 'completed' | 'unsupported'
@@ -29,15 +30,11 @@ const getButtonInfo = async(): Promise<DownloadButtonInfo> => {
 
   const key = getMusicKey(musicInfo)
   const task = getDownloadTask(key)
-  if (task) {
-    if (task.status == 'downloading') return { status: 'downloading', progress: task.progress }
-    if (task.status == 'completed') {
-      // 文件可能已被外部删除，不能只信内存里的完成任务
-      if (await isMusicDownloaded(key)) return { status: 'completed', progress: 100 }
-      clearDownloadTask(key)
-    }
-  }
-  if (await isMusicDownloaded(key)) return { status: 'completed', progress: 100 }
+  if (task?.status == 'downloading') return { status: 'downloading', progress: task.progress }
+
+  // 文件可能已被外部删除，每次都扫描本地文件
+  if (await hasLocalDownload(musicInfo)) return { status: 'completed', progress: 100 }
+  if (task?.status == 'completed') clearDownloadTask(key)
   return { status: 'idle', progress: 0 }
 }
 
@@ -54,9 +51,35 @@ export const useDownloadButtonInfo = () => {
         setInfo(_info)
       }).catch(() => {})
     }
+    const handleDownloadUpdate = (event: DownloadUpdate) => {
+      const musicInfo = playerState.playMusicInfo.musicInfo
+      if (!musicInfo) return
+      const isLocalMusic = 'progress' in musicInfo || musicInfo.source == 'local'
+
+      if (event.type == 'progress') {
+        // 进度事件只用于当前正在下载的在线歌曲，不触发文件扫描
+        if (isLocalMusic) return
+        const key = getMusicKey(musicInfo)
+        if (event.key != null && event.key != key) return
+        const task = getDownloadTask(event.key ?? key)
+        if (task?.status != 'downloading') return
+        setInfo((prev) => {
+          if (prev.status == 'downloading' && prev.progress == task.progress) return prev
+          return { status: 'downloading', progress: task.progress }
+        })
+        return
+      }
+
+      // 状态/文件变化只处理当前歌曲，避免其他歌曲的下载/删除引发无效扫描
+      if (event.key != null) {
+        if (isLocalMusic || event.key != getMusicKey(musicInfo)) return
+      }
+      update()
+    }
+
     update()
     global.state_event.on('playMusicInfoChanged', update)
-    const off = onDownloadUpdated(update)
+    const off = onDownloadUpdated(handleDownloadUpdate)
     return () => {
       canceled = true
       global.state_event.off('playMusicInfoChanged', update)

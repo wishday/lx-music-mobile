@@ -524,6 +524,10 @@
   "download_quality_tip": "将记住本次选择的音质",
   "download_start_tip": "开始下载：{name}",
   "download_already_tip": "该歌曲已下载",
+  "download_mode_title": "文件已存在",
+  "download_mode_tip": "本地已有该歌曲，请选择处理方式",
+  "download_mode_overwrite": "覆盖替换",
+  "download_mode_new_version": "创建新版本",
   "download_no_quality_tip": "该歌曲没有可用的下载音质",
   "download_local_tip": "本地歌曲无需下载",
   "download_permission_tip": "没有存储权限，无法下载",
@@ -535,6 +539,8 @@
   "download_settings_change_path": "更改保存位置",
   "download_settings_path_changed": "保存位置已更新",
   "download_settings_delete": "删除本地文件",
-  "download_settings_delete_confirm": "确定要删除该歌曲的本地文件及歌词吗？",
+  "download_settings_delete_confirm": "确定要删除该歌曲的本地音频及歌词文件吗？",
+  "download_settings_delete_select_title": "选择要删除的音频文件",
+  "download_settings_delete_version_confirm": "确定要删除 {name} 及对应歌词文件吗？",
   "download_settings_deleted": "已删除本地文件"
 }

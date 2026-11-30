@@ -1,7 +1,7 @@
 // import { store } from '@/store'
 // import { getDownloadFilePath } from '@renderer/utils/music'
 
-import { getDownloadedRecord, getMusicKey } from '@/core/download' // [FORK:download]
+import { findLocalAudioPath } from '@/core/download/localFiles' // [FORK:download]
 import { existsFile } from '@/utils/fs'
 import {
   getMusicUrl as getOnlineMusicUrl,
@@ -24,8 +24,8 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
   if (!isRefresh) {
     const filePath = musicInfo.metadata.filePath
     if (filePath && await existsFile(filePath).catch(() => false)) return filePath
-    const record = await getDownloadedRecord(getMusicKey(musicInfo))
-    if (record) return record.filePath
+    const recordPath = await findLocalAudioPath(musicInfo.metadata.musicInfo)
+    if (recordPath) return recordPath
   }
 
   return getOnlineMusicUrl({ musicInfo: musicInfo.metadata.musicInfo, isRefresh, onToggleSource, allowToggleSource })

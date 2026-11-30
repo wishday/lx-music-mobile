@@ -524,6 +524,10 @@
   "download_quality_tip": "The selected quality will be remembered",
   "download_start_tip": "Start downloading: {name}",
   "download_already_tip": "This song has already been downloaded",
+  "download_mode_title": "File already exists",
+  "download_mode_tip": "This song already exists locally. Choose how to handle it.",
+  "download_mode_overwrite": "Overwrite",
+  "download_mode_new_version": "Create new version",
   "download_no_quality_tip": "No downloadable quality is available for this song",
   "download_local_tip": "Local songs do not need to be downloaded",
   "download_permission_tip": "Storage permission is required to download",
@@ -536,5 +540,7 @@
   "download_settings_path_changed": "Save location updated",
   "download_settings_delete": "Delete local files",
   "download_settings_delete_confirm": "Are you sure you want to delete the local audio and lyric files of this song?",
+  "download_settings_delete_select_title": "Select the audio file to delete",
+  "download_settings_delete_version_confirm": "Are you sure you want to delete {name} and its lyric file?",
   "download_settings_deleted": "Local files deleted"
 }

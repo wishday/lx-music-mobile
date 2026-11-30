@@ -3,7 +3,6 @@ import { getData, saveData } from '@/plugins/storage'
 import { externalStorageDirectoryPath } from '@/utils/fs'
 
 export const downloadConfigStorageKey = '@download_config_v1'
-export const downloadIndexStorageKey = '@download_index_v1'
 
 export interface DownloadConfig {
   savePath: string
