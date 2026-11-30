@@ -1,12 +1,12 @@
-// [FORK:download] 下载按钮状态 hook
+// [FORK:download] 下载按钮状态 hook（以本地文件为准）
 import { useEffect, useState } from 'react'
 import playerState from '@/store/player/state'
 import { existsFile } from '@/utils/fs'
+import { hasLocalDownload } from './localFiles'
 import {
   clearDownloadTask,
   getDownloadTask,
   getMusicKey,
-  isMusicDownloaded,
   onDownloadUpdated,
 } from './index'
 
@@ -29,15 +29,11 @@ const getButtonInfo = async(): Promise<DownloadButtonInfo> => {
 
   const key = getMusicKey(musicInfo)
   const task = getDownloadTask(key)
-  if (task) {
-    if (task.status == 'downloading') return { status: 'downloading', progress: task.progress }
-    if (task.status == 'completed') {
-      // 文件可能已被外部删除，不能只信内存里的完成任务
-      if (await isMusicDownloaded(key)) return { status: 'completed', progress: 100 }
-      clearDownloadTask(key)
-    }
-  }
-  if (await isMusicDownloaded(key)) return { status: 'completed', progress: 100 }
+  if (task?.status == 'downloading') return { status: 'downloading', progress: task.progress }
+
+  // 文件可能已被外部删除，每次都扫描本地文件
+  if (await hasLocalDownload(musicInfo)) return { status: 'completed', progress: 100 }
+  if (task?.status == 'completed') clearDownloadTask(key)
   return { status: 'idle', progress: 0 }
 }
 

@@ -10,7 +10,8 @@ import { useI18n } from '@/lang'
 import { confirmDialog, createStyle, toast } from '@/utils/tools'
 import { existsFile } from '@/utils/fs'
 import { useUnmounted } from '@/utils/hooks'
-import { deleteDownloadedMusic, getMusicKey, isMusicDownloaded } from '@/core/download'
+import { deleteDownloadedMusic } from '@/core/download'
+import { hasLocalDownload } from '@/core/download/localFiles'
 import { getDownloadConfig, updateDownloadConfig } from '@/core/download/config'
 
 export interface DownloadSettingsModalOptions {
@@ -43,11 +44,7 @@ export default forwardRef<DownloadSettingsModalType>((_props, ref) => {
     setDownloaded(false)
     const isDownloaded = 'progress' in musicInfo
       ? await existsFile(musicInfo.metadata.filePath).catch(() => false)
-      : await isMusicDownloaded(getMusicKey(musicInfo)).catch(() => false)
-    // 下载项的文件被外部删除时，顺手清理索引/任务，避免按钮状态残留
-    if (!isDownloaded && 'progress' in musicInfo) {
-      await deleteDownloadedMusic(musicInfo).catch(() => {})
-    }
+      : await hasLocalDownload(musicInfo).catch(() => false)
     if (!isUnmounted.current) setDownloaded(isDownloaded)
   }
 

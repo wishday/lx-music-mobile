@@ -1,4 +1,4 @@
-// [FORK:download] 歌曲下载核心逻辑
+// [FORK:download] 歌曲下载核心逻辑（以文件系统为唯一状态，不再维护持久化索引）
 import {
   handleGetOnlineMusicUrl,
   handleGetOnlinePicUrl,
@@ -8,13 +8,19 @@ import { downloadFile, existsFile, mkdir, moveFile, unlink, writeFile } from '@/
 import { writeLyric, writeMetadata, writePic } from '@/utils/localMediaMetadata'
 import { formatMusicName, requestStoragePermission, TEMP_FILE_PATH, toast } from '@/utils/tools'
 import settingState from '@/store/setting/state'
-import { getData, saveData } from '@/plugins/storage'
+import { getDownloadConfig } from './config'
 import {
-  downloadIndexStorageKey,
-  getDownloadConfig,
-} from './config'
+  deleteLocalDownload,
+  findLocalDownloadVersions,
+  getLyricPath,
+  releaseBase,
+  reserveBase,
+  reserveFreeBase,
+  sanitizeFileName,
+} from './localFiles'
 
 export type DownloadStatus = 'downloading' | 'completed' | 'error'
+export type DownloadMode = 'normal' | 'overwrite' | 'version'
 
 export interface DownloadQualityItem {
   quality: LX.Quality
@@ -27,19 +33,6 @@ export interface DownloadTaskState {
   progress: number
   errorMessage?: string
   musicInfo: LX.Music.MusicInfoOnline
-}
-
-export interface DownloadRecord {
-  key: string
-  name: string
-  singer: string
-  source: LX.Source
-  songId: string
-  quality: LX.Quality
-  ext: LX.Download.FileExt
-  filePath: string
-  lyricPath: string | null
-  createdAt: number
 }
 
 // 下载音质按从高到低排序
@@ -89,24 +82,7 @@ export const getExtByQuality = (quality: LX.Quality): LX.Download.FileExt => {
   }
 }
 
-const illegalFileNameRxp = /[\\/:*?"<>|\r\n\t]/g
-export const sanitizeFileName = (name: string) => {
-  const result = name.replace(illegalFileNameRxp, '_').replace(/[. ]+$/, '').trim()
-  return result || 'unknown'
-}
-
-const getLyricPath = (filePath: string) => filePath.replace(/\.[^./\\]+$/, '.lrc')
-
-const getUniqueFilePath = async(dir: string, baseName: string, ext: string) => {
-  let filePath = `${dir}/${baseName}.${ext}`
-  let index = 1
-  while (await existsFile(filePath).catch(() => false)) {
-    index++
-    filePath = `${dir}/${baseName} (${index}).${ext}`
-    if (index >= 100) break
-  }
-  return filePath
-}
+export { sanitizeFileName }
 
 const tasks = new Map<string, DownloadTaskState>()
 const listeners = new Set<() => void>()
@@ -127,78 +103,54 @@ export const onDownloadUpdated = (listener: () => void) => {
 export const getDownloadTask = (key: string) => tasks.get(key)
 export const clearDownloadTask = (key: string) => { tasks.delete(key) }
 
-let index: Record<string, DownloadRecord> | null = null
-let indexPromise: Promise<Record<string, DownloadRecord>> | null = null
+const fileExists = async(path: string) => existsFile(path).catch(() => false)
 
-const getIndex = async(): Promise<Record<string, DownloadRecord>> => {
-  if (index) return index
-  if (indexPromise) return indexPromise
-  const promise: Promise<Record<string, DownloadRecord>> = getData<Record<string, DownloadRecord>>(downloadIndexStorageKey).catch(() => null).then((saved) => {
-    const result: Record<string, DownloadRecord> = saved ?? {}
-    index = result
-    return result
-  }).finally(() => {
-    indexPromise = null
-  })
-  indexPromise = promise
-  return promise
-}
-
-const saveIndex = async() => {
-  if (!index) return
-  await saveData(downloadIndexStorageKey, index).catch(() => {})
-}
-
-export const getDownloadedRecord = async(key: string): Promise<DownloadRecord | null> => {
-  const idx = await getIndex()
-  const record = idx[key]
-  if (!record) return null
-  // 文件被外部删除时清理记录
-  if (!await existsFile(record.filePath).catch(() => false)) {
-    delete idx[key]
-    void saveIndex()
-    emitUpdated()
-    return null
-  }
-  return record
-}
-
-export const isMusicDownloaded = async(key: string) => (await getDownloadedRecord(key)) != null
-
+// 删除该歌曲的所有本地下载文件（音频 + 歌词）
 export const deleteDownloadedMusic = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
-  const key = getMusicKey(musicInfo)
-  const idx = await getIndex()
-  const record = idx[key]
-  let filePath = record?.filePath ?? null
-  let lyricPath = record?.lyricPath ?? null
-
   if ('progress' in musicInfo) {
-    if (!filePath) filePath = musicInfo.metadata.filePath
+    const filePath = musicInfo.metadata.filePath
+    if (filePath) {
+      await unlink(filePath).catch(() => {})
+      await unlink(getLyricPath(filePath)).catch(() => {})
+    }
   }
-
-  if (filePath) {
-    await unlink(filePath).catch(() => {})
-    if (!lyricPath) lyricPath = getLyricPath(filePath)
-    if (lyricPath) await unlink(lyricPath).catch(() => {})
-  }
-
-  if (record) {
-    delete idx[key]
-    await saveIndex()
-  }
-  tasks.delete(key)
+  await deleteLocalDownload(musicInfo).catch(() => {})
+  tasks.delete(getMusicKey(musicInfo))
   emitUpdated()
 }
 
-export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality) => {
+// 根据本地文件情况与音质扩展名确定本次写入的目标 base
+const resolveTargetBase = async(
+  dir: string,
+  baseName: string,
+  ext: string,
+  mode: DownloadMode,
+  local: Awaited<ReturnType<typeof findLocalDownloadVersions>>,
+): Promise<string | null> => {
+  if (mode == 'version' || !local.hasAudio) return reserveFreeBase(dir, baseName)
+
+  if (local.audios.length == 1) {
+    // 只有一个已下载版本：直接替换该版本（可能是 base (n)）
+    const base = local.audios[0].base
+    return reserveBase(base) ? base : reserveFreeBase(dir, baseName)
+  }
+
+  // 多个版本：存在同 base 的同格式音频时替换它，否则另找空闲 base
+  const sameTarget = local.audios.some(item => item.base == baseName && item.ext == ext)
+  if (sameTarget) {
+    return reserveBase(baseName) ? baseName : reserveFreeBase(dir, baseName)
+  }
+  return reserveFreeBase(dir, baseName)
+}
+
+export const startDownload = async(
+  musicInfo: LX.Music.MusicInfoOnline,
+  quality: LX.Quality,
+  mode: DownloadMode = 'normal',
+) => {
   const key = getMusicKey(musicInfo)
   const running = tasks.get(key)
   if (running?.status == 'downloading') return
-
-  if (await isMusicDownloaded(key)) {
-    toast(global.i18n.t('download_already_tip'))
-    return
-  }
 
   const task: DownloadTaskState = {
     key,
@@ -212,6 +164,11 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
   let tempPath = ''
   let finalPath = ''
   let lyricPath = ''
+  let backupAudioPath = ''
+  let backupLyricPath = ''
+  let targetLyricPath = ''
+  let obsoleteAudioPath = ''
+  let reserved: string | null = null
   let moved = false
   try {
     const granted = await requestStoragePermission()
@@ -232,15 +189,28 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
     const singer = targetMusicInfo.singer || musicInfo.singer
     const albumName = targetMusicInfo.meta.albumName || musicInfo.meta.albumName
 
-    if (!await existsFile(config.savePath).catch(() => false)) {
+    if (!await fileExists(config.savePath)) {
       try {
         await mkdir(config.savePath)
       } catch (err) {
         // 目录已存在时部分实现会抛错
-        if (!await existsFile(config.savePath).catch(() => false)) throw err
+        if (!await fileExists(config.savePath)) throw err
       }
     }
     const baseName = sanitizeFileName(formatMusicName(settingState.setting['download.fileName'], name, singer)).slice(0, 70)
+    const local = await findLocalDownloadVersions(musicInfo, baseName)
+    // 本地已有文件但调用方没指定处理方式时，默认覆盖替换
+    const realMode: DownloadMode = mode == 'normal' && local.hasAudio ? 'overwrite' : mode
+    const targetBase = await resolveTargetBase(config.savePath, baseName, ext, realMode, local)
+    if (!targetBase) throw new Error(global.i18n.t('download_failed_tip', { message: 'no available file name' }))
+    reserved = targetBase
+    finalPath = `${config.savePath}/${targetBase}.${ext}`
+    targetLyricPath = getLyricPath(finalPath)
+    // 只有一个已下载音频且新旧格式不同时，成功替换后需要移除旧格式文件
+    if (realMode == 'overwrite' && local.audios.length == 1 &&
+      local.audios[0].base == targetBase && local.audios[0].path != finalPath) {
+      obsoleteAudioPath = local.audios[0].path
+    }
     // 先下载到隐藏临时文件，成功后再改名，避免半成品被当成完整歌曲
     tempPath = `${config.savePath}/.download_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
 
@@ -260,16 +230,10 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
     if (downloadResult.statusCode && (downloadResult.statusCode < 200 || downloadResult.statusCode >= 300)) {
       throw new Error(`HTTP ${downloadResult.statusCode}`)
     }
-    if (!await existsFile(tempPath).catch(() => false)) throw new Error('file not found')
-    // 下载完成后再确定最终文件名，尽量降低重名冲突
-    finalPath = await getUniqueFilePath(config.savePath, baseName, ext)
-    await moveFile(tempPath, finalPath)
-    tempPath = ''
-    moved = true
-    if (!await existsFile(finalPath).catch(() => false)) throw new Error('move file failed')
+    if (!await fileExists(tempPath)) throw new Error('file not found')
 
-    // 写入歌曲信息
-    await writeMetadata(finalPath, { name, singer, albumName }).catch(() => {})
+    // 在临时文件上写入歌曲信息，避免替换失败时污染旧文件
+    await writeMetadata(tempPath, { name, singer, albumName }).catch(() => {})
 
     // 写入封面
     let picUrl = targetMusicInfo.meta.picUrl ?? null
@@ -289,12 +253,12 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
           connectionTimeout: 10000,
           readTimeout: 20000,
         }).promise
-        await writePic(finalPath, picPath)
+        await writePic(tempPath, picPath)
       } catch {}
       await unlink(picPath).catch(() => {})
     }
 
-    // 写入歌词（内嵌 + 同名 .lrc 文件）
+    // 获取歌词（内嵌写入临时文件，同名 .lrc 文件在替换成功后再写）
     let lyric = ''
     try {
       const lyricInfo = await getOnlineLyricInfo({
@@ -305,28 +269,36 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
       })
       lyric = (lyricInfo.rawlrcInfo?.lyric || lyricInfo.lyric || '').trim()
     } catch {}
-    if (lyric) {
-      await writeLyric(finalPath, lyric).catch(() => {})
-      lyricPath = getLyricPath(finalPath)
-      await writeFile(lyricPath, lyric).catch(() => {
-        lyricPath = ''
-      })
+    if (lyric) await writeLyric(tempPath, lyric).catch(() => {})
+
+    // 替换前备份旧目标文件，失败时回滚
+    if (await fileExists(finalPath)) {
+      backupAudioPath = `${config.savePath}/.download_backup_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
+      await moveFile(finalPath, backupAudioPath)
+    }
+    if (await fileExists(targetLyricPath)) {
+      backupLyricPath = `${config.savePath}/.download_backup_${Date.now()}_${Math.random().toString(36).slice(2)}.lrc`
+      await moveFile(targetLyricPath, backupLyricPath)
     }
 
-    const idx = await getIndex()
-    idx[key] = {
-      key,
-      name,
-      singer,
-      source: targetMusicInfo.source,
-      songId: targetMusicInfo.id,
-      quality: actualQuality,
-      ext,
-      filePath: finalPath,
-      lyricPath: lyricPath || null,
-      createdAt: Date.now(),
+    await moveFile(tempPath, finalPath)
+    tempPath = ''
+    moved = true
+    if (!await fileExists(finalPath)) throw new Error('move file failed')
+
+    if (lyric) {
+      await writeFile(targetLyricPath, lyric).catch(() => {
+        lyricPath = ''
+      })
+      if (await fileExists(targetLyricPath)) lyricPath = targetLyricPath
     }
-    await saveIndex()
+
+    // 成功后再清理备份与旧格式文件
+    if (obsoleteAudioPath) await unlink(obsoleteAudioPath).catch(() => {})
+    if (backupAudioPath) await unlink(backupAudioPath).catch(() => {})
+    if (backupLyricPath) await unlink(backupLyricPath).catch(() => {})
+    backupAudioPath = ''
+    backupLyricPath = ''
 
     task.status = 'completed'
     task.progress = 100
@@ -334,12 +306,17 @@ export const startDownload = async(musicInfo: LX.Music.MusicInfoOnline, quality:
     toast(global.i18n.t('download_success_tip'))
   } catch (err: any) {
     if (tempPath) await unlink(tempPath).catch(() => {})
-    if (moved && finalPath) await unlink(finalPath).catch(() => {})
     if (lyricPath) await unlink(lyricPath).catch(() => {})
+    if (moved && finalPath) await unlink(finalPath).catch(() => {})
+    // 恢复旧文件
+    if (backupAudioPath && finalPath) await moveFile(backupAudioPath, finalPath).catch(() => {})
+    if (backupLyricPath && targetLyricPath) await moveFile(backupLyricPath, targetLyricPath).catch(() => {})
     task.status = 'error'
     task.progress = 0
     task.errorMessage = err?.message ?? String(err)
     emitUpdated()
     toast(global.i18n.t('download_failed_tip', { message: task.errorMessage }), 'long')
+  } finally {
+    if (reserved) releaseBase(reserved)
   }
 }
