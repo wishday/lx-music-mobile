@@ -80,18 +80,18 @@ export default forwardRef<DownloadQualityModalType>((_props, ref) => {
               return (
                 <TouchableOpacity
                   key={item.quality}
-                  style={{ ...styles.item, ...(active ? { backgroundColor: theme['c-primary-alpha-100'] } : {}) }}
+                  style={{ ...styles.item, borderColor: active ? theme['c-primary-dark-300'] : 'transparent' }}
                   activeOpacity={0.5}
                   onPress={() => { setSelected(item.quality) }}
                 >
                   <View style={styles.itemInfo}>
-                    <Text size={14}>{getQualityName(item.quality)}</Text>
-                    <Text size={12} color={theme['c-font-label']} style={styles.size}>{item.size ?? '--'}</Text>
+                    <Text size={14} color={active ? theme['c-primary-dark-500'] : theme['c-font']}>{getQualityName(item.quality)}</Text>
+                    <Text size={14} color={theme['c-font-label']} style={styles.size}>{item.size ?? '--'}</Text>
                   </View>
                   <Icon
                     name={active ? 'checkbox-marked' : 'checkbox-blank-outline'}
                     size={18}
-                    color={active ? theme['c-primary'] : theme['c-font-label']}
+                    color={active ? theme['c-primary-dark-300'] : theme['c-font-label']}
                   />
                 </TouchableOpacity>
               )
@@ -106,16 +106,18 @@ const styles = createStyle({
   content: {
     paddingTop: 8,
     paddingBottom: 4,
+    gap: 6,
   },
   tip: {
-    marginBottom: 8,
+    marginBottom: 2,
   },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 10,
-    paddingBottom: 10,
+    borderWidth: 2,
+    paddingTop: 8,
+    paddingBottom: 8,
     paddingLeft: 10,
     paddingRight: 10,
     borderRadius: 4,

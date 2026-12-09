@@ -58,19 +58,19 @@ export default forwardRef<DownloadModeModalType>((_props, ref) => {
           <View style={styles.content}>
             <Text size={12} color={theme['c-font-label']} style={styles.tip}>{t('download_mode_tip')}</Text>
             <TouchableOpacity
-              style={{ ...styles.action, backgroundColor: theme['c-primary-alpha-100'] }}
+              style={{ ...styles.action, backgroundColor: theme['c-primary-background'] }}
               activeOpacity={0.5}
               onPress={() => { handleChoose('overwrite') }}
             >
-              <Icon name="download-2" size={16} color={theme['c-primary']} />
+              <Icon name="download-2" size={16} color={theme['c-primary-dark-300']} />
               <Text size={14} style={styles.actionText}>{t('download_mode_overwrite')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={{ ...styles.action, backgroundColor: theme['c-primary-alpha-100'] }}
+              style={{ ...styles.action, backgroundColor: theme['c-primary-background'] }}
               activeOpacity={0.5}
               onPress={() => { handleChoose('version') }}
             >
-              <Icon name="add-music" size={16} color={theme['c-primary']} />
+              <Icon name="add-music" size={16} color={theme['c-primary-dark-300']} />
               <Text size={14} style={styles.actionText}>{t('download_mode_new_version')}</Text>
             </TouchableOpacity>
           </View>
