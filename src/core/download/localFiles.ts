@@ -24,6 +24,22 @@ export interface LocalDownloadInfo {
 
 const fileExists = async(path: string) => existsFile(path).catch(() => false)
 
+// 单次检测内复用的存在性探针：同一个路径只问系统一次，避免同一次操作内重复探测
+// 作用域随调用结束，不做跨调用缓存，文件被外部改动后下次检测依然是最新结果
+export type FileProbe = (path: string) => Promise<boolean>
+
+export const createFileProbe = (): FileProbe => {
+  const memo = new Map<string, Promise<boolean>>()
+  return (path) => {
+    let task = memo.get(path)
+    if (!task) {
+      task = fileExists(path)
+      memo.set(path, task)
+    }
+    return task
+  }
+}
+
 const toMusicInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
   return 'metadata' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
 }
@@ -34,9 +50,22 @@ export const sanitizeFileName = (name: string) => {
   return result || 'unknown'
 }
 
+// 基名长度上限：过长的文件名在部分文件系统上会失败
+const MAX_BASE_NAME_LENGTH = 70
+
+// 文件名模板 + 歌名/歌手 → 下载用的基名。
+// 先清洗非法字符，再截断；截断可能让结尾正好停在空格或点上，
+// 而 Windows/SMB 等文件系统不接受这种结尾，所以截断后要再清一次
+export const buildDownloadBaseName = (name: string, singer: string) => {
+  const base = sanitizeFileName(formatMusicName(settingState.setting['download.fileName'], name, singer))
+    .slice(0, MAX_BASE_NAME_LENGTH)
+    .replace(/[. ]+$/, '')
+  return base || 'unknown'
+}
+
 export const getDownloadBaseName = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
   const info = toMusicInfo(musicInfo)
-  return sanitizeFileName(formatMusicName(settingState.setting['download.fileName'], info.name, info.singer)).slice(0, 70)
+  return buildDownloadBaseName(info.name, info.singer)
 }
 
 const getCandidateBases = (baseName: string) => {
@@ -45,6 +74,12 @@ const getCandidateBases = (baseName: string) => {
   for (let i = 2; i <= 50; i++) list.push(`${baseName} (${i})`)
   return list
 }
+
+// 检测时覆盖的候选基名数量：base + (2) ~ (4)。
+// 版本号是连续的，正常不会有这么多版本；更靠后的候选名只在下载命名时继续往后找。
+// hasLocalDownload 与全量扫描共用同一批候选基名与同一匹配规则，避免旧实现
+// “判断存在只容忍 3 个空位、全量扫描容忍 5 个空位”导致的不一致（版本只剩靠后的几个时判断会漏）
+const PROBE_BASE_COUNT = 4
 
 // 已预留但可能还没落盘的文件名，避免并发下载选中同一个目标
 const reservedBases = new Set<string>()
@@ -61,34 +96,66 @@ export const releaseBase = (base: string) => {
 
 const getItemPath = (dir: string, base: string, ext: string) => `${dir}/${base}.${ext}`
 
-const findAudiosAtBase = async(dir: string, base: string) => {
-  const audios: LocalAudioFile[] = []
-  for (const ext of AUDIO_EXTS) {
+// 一个基名下 4 种扩展名并发探测，返回真实存在的音频
+const probeBase = async(dir: string, base: string, probe: FileProbe): Promise<LocalAudioFile[]> => {
+  const audios = await Promise.all(AUDIO_EXTS.map(async(ext) => {
     const path = getItemPath(dir, base, ext)
-    if (await fileExists(path)) audios.push({ base, ext, path })
+    return await probe(path) ? { base, ext, path } : null
+  }))
+  return audios.filter((audio): audio is LocalAudioFile => audio != null)
+}
+
+const getBaseOrder = (base: string, baseName: string) => {
+  if (base == baseName) return 1
+  const match = /\((\d+)\)$/.exec(base)
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER
+}
+
+// 结果按“基名递增 + 扩展名按 AUDIO_EXTS 顺序”排列，
+// 保证分轮探测不影响调用方看到的版本顺序（与旧实现一致）
+const sortAudios = (audios: LocalAudioFile[], baseName: string) => {
+  const extRank = (ext: string) => (AUDIO_EXTS as readonly string[]).indexOf(ext)
+  return audios.sort((a, b) => getBaseOrder(a.base, baseName) - getBaseOrder(b.base, baseName) || extRank(a.ext) - extRank(b.ext))
+}
+
+// 扫描候选基名，按需选择是否“命中即停”：
+//   stopAtFirstHit = true（只判断有没有下载）：按基名逐个推进，每轮把该基名的
+//     4 种格式一起并发问完，命中即返回。版本号连续，base 命中概率最高，
+//     已下载时通常 4 次探测、1 轮往返就得出结论。
+//   stopAtFirstHit = false（需要完整版本列表）：4 个基名 × 4 种格式一次并发探测，
+//     1 轮往返拿全量结果。完整列表不能早退，否则会漏掉其它基名下的版本
+//     （例如 A.flac 与 A (2).mp3 共存时只返回一个）
+const scanAudios = async(
+  dir: string,
+  baseName: string,
+  probe: FileProbe,
+  stopAtFirstHit: boolean,
+): Promise<LocalAudioFile[]> => {
+  const bases = getCandidateBases(baseName).slice(0, PROBE_BASE_COUNT)
+
+  if (!stopAtFirstHit) {
+    const results = await Promise.all(bases.map(base => probeBase(dir, base, probe)))
+    const audios: LocalAudioFile[] = []
+    for (const list of results) {
+      if (list.length) audios.push(...list)
+    }
+    return sortAudios(audios, baseName)
   }
-  return audios
+
+  for (const base of bases) {
+    const audios = await probeBase(dir, base, probe)
+    if (audios.length) return audios
+  }
+  return []
 }
 
 export const findLocalDownloadVersions = async(
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
   baseName = getDownloadBaseName(musicInfo),
+  probe: FileProbe = fileExists,
 ): Promise<LocalDownloadInfo> => {
   const { savePath: dir } = await getDownloadConfig()
-  const audios: LocalAudioFile[] = []
-  let emptyStreak = 0
-
-  for (const base of getCandidateBases(baseName)) {
-    const baseAudios = await findAudiosAtBase(dir, base)
-    if (baseAudios.length) {
-      audios.push(...baseAudios)
-      emptyStreak = 0
-    } else {
-      // 已找到过文件时连续 5 个空位视为版本结束；完全没找到时连续 3 个空位即可判定未下载
-      const limit = audios.length ? 5 : 3
-      if (++emptyStreak >= limit) break
-    }
-  }
+  const audios = await scanAudios(dir, baseName, probe, false)
 
   return {
     baseName,
@@ -98,27 +165,20 @@ export const findLocalDownloadVersions = async(
   }
 }
 
-export const hasLocalDownload = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
+export const hasLocalDownload = async(
+  musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
+  probe: FileProbe = fileExists,
+) => {
   const { savePath: dir } = await getDownloadConfig()
-  const baseName = getDownloadBaseName(musicInfo)
-  let emptyStreak = 0
-  for (const base of getCandidateBases(baseName)) {
-    let hit = false
-    for (const ext of AUDIO_EXTS) {
-      if (await fileExists(getItemPath(dir, base, ext))) {
-        hit = true
-        break
-      }
-    }
-    // 只需要判断“有没有”，命中一个音频即可提前返回
-    if (hit) return true
-    if (++emptyStreak >= 3) return false
-  }
-  return false
+  const audios = await scanAudios(dir, getDownloadBaseName(musicInfo), probe, true)
+  return audios.length > 0
 }
 
-export const findLocalAudioPath = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
-  const { audios } = await findLocalDownloadVersions(musicInfo)
+export const findLocalAudioPath = async(
+  musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
+  probe: FileProbe = fileExists,
+) => {
+  const { audios } = await findLocalDownloadVersions(musicInfo, getDownloadBaseName(musicInfo), probe)
   if (!audios.length) return null
   for (const ext of AUDIO_EXT_PREFERENCE) {
     const audio = audios.find(item => item.ext == ext)
@@ -130,10 +190,11 @@ export const findLocalAudioPath = async(musicInfo: LX.Music.MusicInfo | LX.Downl
 // 获取可删除的音频版本列表（已下载列表项直接使用其文件路径）
 export const getDownloadedAudioVersions = async(
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
+  probe: FileProbe = fileExists,
 ): Promise<LocalAudioFile[]> => {
   if ('progress' in musicInfo) {
     const path = musicInfo.metadata.filePath
-    if (!path || !await fileExists(path)) return []
+    if (!path || !await probe(path)) return []
     const name = path.slice(path.lastIndexOf('/') + 1)
     const dot = name.lastIndexOf('.')
     return [{
@@ -142,25 +203,36 @@ export const getDownloadedAudioVersions = async(
       path,
     }]
   }
-  return (await findLocalDownloadVersions(musicInfo)).audios
+  return (await findLocalDownloadVersions(musicInfo, getDownloadBaseName(musicInfo), probe)).audios
 }
 
-// 判断某个 base 是否已被占用：命中第一个格式即可停止
-const isBaseOccupied = async(dir: string, base: string) => {
-  for (const ext of AUDIO_EXTS) {
-    if (await fileExists(getItemPath(dir, base, ext))) return true
-  }
-  return fileExists(`${dir}/${base}.lrc`)
+// 某个 base 是否已被占用：命中任一音频即占用，否则再看同名歌词
+const isBaseOccupied = async(dir: string, base: string, probe: FileProbe) => {
+  const audios = await probeBase(dir, base, probe)
+  if (audios.length) return true
+  return probe(`${dir}/${base}.lrc`)
 }
 
 // 查找第一个完全空闲（没有任何音频与歌词）且未被预留的 base
-export const reserveFreeBase = async(dir: string, baseName: string) => {
+// 按候选顺序逐个判断（单个基名内 4 种扩展名并发），命名结果与旧实现一致
+export const reserveFreeBase = async(dir: string, baseName: string, probe: FileProbe = fileExists) => {
   for (const base of getCandidateBases(baseName)) {
     if (isBaseReserved(base)) continue
-    if (await isBaseOccupied(dir, base)) continue
+    if (await isBaseOccupied(dir, base, probe)) continue
     if (reserveBase(base)) return base
   }
   return null
 }
 
 export const getLyricPath = (filePath: string) => filePath.replace(/\.[^./\\]+$/, '.lrc')
+
+// 从音频文件路径反推目录与基名，与 getItemPath 互逆
+export const getBaseFromPath = (filePath: string) => {
+  const slash = filePath.lastIndexOf('/')
+  const name = slash >= 0 ? filePath.slice(slash + 1) : filePath
+  const dot = name.lastIndexOf('.')
+  return {
+    dir: slash >= 0 ? filePath.slice(0, slash) : '',
+    base: dot > 0 ? name.slice(0, dot) : name,
+  }
+}

@@ -6,16 +6,20 @@ import {
 import { getLyricInfo as getOnlineLyricInfo } from '@/core/music/online'
 import { downloadFile, existsFile, mkdir, moveFile, unlink, writeFile } from '@/utils/fs'
 import { writeLyric, writeMetadata, writePic } from '@/utils/localMediaMetadata'
-import { formatMusicName, requestStoragePermission, TEMP_FILE_PATH, toast } from '@/utils/tools'
-import settingState from '@/store/setting/state'
+import { requestStoragePermission, TEMP_FILE_PATH, toast } from '@/utils/tools'
 import { getDownloadConfig } from './config'
 import {
+  AUDIO_EXTS,
+  buildDownloadBaseName,
+  createFileProbe,
   findLocalDownloadVersions,
+  getBaseFromPath,
   getLyricPath,
   releaseBase,
   reserveBase,
   reserveFreeBase,
   sanitizeFileName,
+  type FileProbe,
 } from './localFiles'
 
 export type DownloadStatus = 'downloading' | 'completed' | 'error'
@@ -115,32 +119,32 @@ const fileExists = async(path: string) => existsFile(path).catch(() => false)
 // 删除指定的单个版本（音频 + 同名歌词）
 export const deleteDownloadedVersion = async(filePath: string) => {
   await unlink(filePath).catch(() => {})
-  await unlink(getLyricPath(filePath)).catch(() => {})
+  // 同一 base 下可能还有其它格式的音频（如 A.flac 与 A.mp3 共存），
+  // 它们共用同一个 A.lrc，此时不能把歌词一起删掉
+  const { dir, base } = getBaseFromPath(filePath)
+  const others = AUDIO_EXTS
+    .map(ext => `${dir}/${base}.${ext}`)
+    .filter(path => path != filePath)
+  const stillUsed = (await Promise.all(others.map(path => fileExists(path)))).some(Boolean)
+  if (!stillUsed) await unlink(getLyricPath(filePath)).catch(() => {})
   emitUpdated({ key: null, type: 'files' })
 }
 
-// 根据本地文件情况与音质扩展名确定本次写入的目标 base
+// 根据本地文件情况确定本次写入的目标 base
 const resolveTargetBase = async(
   dir: string,
   baseName: string,
-  ext: string,
   mode: DownloadMode,
   local: Awaited<ReturnType<typeof findLocalDownloadVersions>>,
+  probe: FileProbe,
 ): Promise<string | null> => {
-  if (mode == 'version' || !local.hasAudio) return reserveFreeBase(dir, baseName)
+  if (mode == 'version' || !local.hasAudio) return reserveFreeBase(dir, baseName, probe)
 
-  if (local.audios.length == 1) {
-    // 只有一个已下载版本：直接替换该版本（可能是 base (n)）
-    const base = local.audios[0].base
-    return reserveBase(base) ? base : reserveFreeBase(dir, baseName)
-  }
-
-  // 多个版本：存在同 base 的同格式音频时替换它，否则另找空闲 base
-  const sameTarget = local.audios.some(item => item.base == baseName && item.ext == ext)
-  if (sameTarget) {
-    return reserveBase(baseName) ? baseName : reserveFreeBase(dir, baseName)
-  }
-  return reserveFreeBase(dir, baseName)
+  // 覆盖替换：优先替换主版本 base；主版本已被删（只剩 (n)）时替换现存最早的版本。
+  // 与音质格式无关——换格式也替换主版本，旧格式文件在下载成功后清理，
+  // 避免“选了覆盖却多出一个版本”
+  const primaryBase = local.audios.find(item => item.base == baseName)?.base ?? local.audios[0].base
+  return reserveBase(primaryBase) ? primaryBase : reserveFreeBase(dir, baseName, probe)
 }
 
 export const startDownload = async(
@@ -167,7 +171,7 @@ export const startDownload = async(
   let backupAudioPath = ''
   let backupLyricPath = ''
   let targetLyricPath = ''
-  let obsoleteAudioPath = ''
+  let obsoleteAudioPaths: string[] = []
   let reserved: string | null = null
   let moved = false
   try {
@@ -197,19 +201,22 @@ export const startDownload = async(
         if (!await fileExists(config.savePath)) throw err
       }
     }
-    const baseName = sanitizeFileName(formatMusicName(settingState.setting['download.fileName'], name, singer)).slice(0, 70)
-    const local = await findLocalDownloadVersions(musicInfo, baseName)
+    const baseName = buildDownloadBaseName(name, singer)
+    // 本次下载内复用同一个探针：探测本地版本与查找空闲文件名会命中同一批路径，避免重复问系统
+    const probe = createFileProbe()
+    const local = await findLocalDownloadVersions(musicInfo, baseName, probe)
     // 本地已有文件但调用方没指定处理方式时，默认覆盖替换
     const realMode: DownloadMode = mode == 'normal' && local.hasAudio ? 'overwrite' : mode
-    const targetBase = await resolveTargetBase(config.savePath, baseName, ext, realMode, local)
+    const targetBase = await resolveTargetBase(config.savePath, baseName, realMode, local, probe)
     if (!targetBase) throw new Error(global.i18n.t('download_failed_tip', { message: 'no available file name' }))
     reserved = targetBase
     finalPath = `${config.savePath}/${targetBase}.${ext}`
     targetLyricPath = getLyricPath(finalPath)
-    // 只有一个已下载音频且新旧格式不同时，成功替换后需要移除旧格式文件
-    if (realMode == 'overwrite' && local.audios.length == 1 &&
-      local.audios[0].base == targetBase && local.audios[0].path != finalPath) {
-      obsoleteAudioPath = local.audios[0].path
+    // 覆盖替换时，同一 base 下与新文件不同的旧音频（通常是换格式留下）在成功后清理
+    if (realMode == 'overwrite') {
+      obsoleteAudioPaths = local.audios
+        .filter(item => item.base == targetBase && item.path != finalPath)
+        .map(item => item.path)
     }
     // 先下载到隐藏临时文件，成功后再改名，避免半成品被当成完整歌曲
     tempPath = `${config.savePath}/.download_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
@@ -271,14 +278,12 @@ export const startDownload = async(
     } catch {}
     if (lyric) await writeLyric(tempPath, lyric).catch(() => {})
 
-    // 替换前备份旧目标文件，失败时回滚
+    // 替换前备份旧音频，失败时回滚。
+    // 歌词不在这里备份：本次没有拿到新歌词时要原样保留旧歌词，
+    // 若此时先移走备份再被清理，旧歌词会白白丢失
     if (await fileExists(finalPath)) {
       backupAudioPath = `${config.savePath}/.download_backup_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
       await moveFile(finalPath, backupAudioPath)
-    }
-    if (await fileExists(targetLyricPath)) {
-      backupLyricPath = `${config.savePath}/.download_backup_${Date.now()}_${Math.random().toString(36).slice(2)}.lrc`
-      await moveFile(targetLyricPath, backupLyricPath)
     }
 
     await moveFile(tempPath, finalPath)
@@ -287,6 +292,11 @@ export const startDownload = async(
     if (!await fileExists(finalPath)) throw new Error('move file failed')
 
     if (lyric) {
+      // 有新歌词才动旧歌词：先备份旧文件，写入失败或异常时恢复
+      if (await fileExists(targetLyricPath)) {
+        backupLyricPath = `${config.savePath}/.download_backup_${Date.now()}_${Math.random().toString(36).slice(2)}.lrc`
+        await moveFile(targetLyricPath, backupLyricPath)
+      }
       let written = false
       try {
         await writeFile(targetLyricPath, lyric)
@@ -302,7 +312,7 @@ export const startDownload = async(
     }
 
     // 成功后再清理备份与旧格式文件
-    if (obsoleteAudioPath) await unlink(obsoleteAudioPath).catch(() => {})
+    await Promise.all(obsoleteAudioPaths.map(path => unlink(path).catch(() => {})))
     if (backupAudioPath) await unlink(backupAudioPath).catch(() => {})
     if (backupLyricPath) await unlink(backupLyricPath).catch(() => {})
     backupAudioPath = ''
