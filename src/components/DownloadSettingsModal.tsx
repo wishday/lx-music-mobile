@@ -146,12 +146,12 @@ export default forwardRef<DownloadSettingsModalType>((_props, ref) => {
                       {audios.map(audio => (
                         <TouchableOpacity
                           key={audio.path}
-                          style={{ ...styles.action, ...styles.versionItem, backgroundColor: theme['c-primary-alpha-100'] }}
+                          style={{ ...styles.action, ...styles.versionItem, backgroundColor: theme['c-primary-background'] }}
                           activeOpacity={0.5}
                           onPress={() => { void handleDeleteVersion(audio) }}
                         >
                           <Text size={14} numberOfLines={1} style={styles.versionName}>{`${audio.base}.${audio.ext}`}</Text>
-                          <Icon name="remove" size={16} color={theme['c-primary']} />
+                          <Icon name="remove" size={16} color={theme['c-primary-dark-300']} />
                         </TouchableOpacity>
                       ))}
                     </View>
@@ -161,21 +161,21 @@ export default forwardRef<DownloadSettingsModalType>((_props, ref) => {
                       <Text size={12} color={theme['c-font-label']}>{t('download_settings_save_path')}</Text>
                       <Text size={13} style={styles.path} numberOfLines={2}>{savePath}</Text>
                       <TouchableOpacity
-                        style={{ ...styles.action, backgroundColor: theme['c-primary-alpha-100'] }}
+                        style={{ ...styles.action, backgroundColor: theme['c-primary-background'] }}
                         activeOpacity={0.5}
                         onPress={handleChangePath}
                       >
-                        <Icon name="add_folder" size={16} color={theme['c-primary']} />
+                        <Icon name="add_folder" size={16} color={theme['c-primary-dark-300']} />
                         <Text size={14} style={styles.actionText}>{t('download_settings_change_path')}</Text>
                       </TouchableOpacity>
                       {downloaded
                         ? (
                             <TouchableOpacity
-                              style={{ ...styles.action, backgroundColor: theme['c-primary-alpha-100'] }}
+                              style={{ ...styles.action, backgroundColor: theme['c-primary-background'] }}
                               activeOpacity={0.5}
                               onPress={() => { void handleDelete() }}
                             >
-                              <Icon name="remove" size={16} color={theme['c-primary']} />
+                              <Icon name="remove" size={16} color={theme['c-primary-dark-300']} />
                               <Text size={14} style={styles.actionText}>{t('download_settings_delete')}</Text>
                             </TouchableOpacity>
                           )
