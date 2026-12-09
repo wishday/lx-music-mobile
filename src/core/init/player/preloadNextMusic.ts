@@ -25,10 +25,14 @@ const preloadNextMusicUrl = async(curTime: number) => {
     const url = await getMusicUrl({ musicInfo: info.musicInfo }).catch(() => '')
     if (url) {
       console.log('preload url', url)
-      const [cached, available] = await Promise.all([isCached(url), checkUrl(url).then(() => true).catch(() => false)])
-      if (!cached && !available) {
-        const url = await getMusicUrl({ musicInfo: info.musicInfo, isRefresh: true }).catch(() => '')
-        console.log('preload url refresh', url)
+      // [FORK:download] 已下载歌曲返回的是本地文件路径，无需预热，也不能当作 URL 做可达性校验，
+      // 否则必然校验失败并触发 isRefresh 重新请求在线地址，白白多一次网络请求
+      if (/^https?:/.test(url)) {
+        const [cached, available] = await Promise.all([isCached(url), checkUrl(url).then(() => true).catch(() => false)])
+        if (!cached && !available) {
+          const url = await getMusicUrl({ musicInfo: info.musicInfo, isRefresh: true }).catch(() => '')
+          console.log('preload url refresh', url)
+        }
       }
     }
   }

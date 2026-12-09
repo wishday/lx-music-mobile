@@ -1,5 +1,5 @@
 // [FORK:download] 以文件系统为准的本地下载文件扫描与命名工具
-import { existsFile } from '@/utils/fs'
+import { existsFile, stat } from '@/utils/fs'
 import { formatMusicName } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 import { getDownloadConfig } from './config'
@@ -44,7 +44,9 @@ const toMusicInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
   return 'metadata' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
 }
 
-const illegalFileNameRxp = /[\\/:*?"<>|\r\n\t]/g
+// `#` 与 `%` 在文件系统里合法，但播放时路径会交给原生 Uri.parse：
+// `#` 之后会被当作 fragment 丢弃，`%` 会被当作转义起始，都会导致本地文件打不开
+const illegalFileNameRxp = /[\\/:*?"<>|#%\r\n\t]/g
 export const sanitizeFileName = (name: string) => {
   const result = name.replace(illegalFileNameRxp, '_').replace(/[. ]+$/, '').trim()
   return result || 'unknown'
@@ -174,17 +176,36 @@ export const hasLocalDownload = async(
   return audios.length > 0
 }
 
-export const findLocalAudioPath = async(
+// 播放可取源的最小文件体积。下载是先写临时文件再改名，正常不会留下半成品，
+// 这里挡的是同步盘占位符、被外部截断成空文件这类“路径存在但内容不可用”的情况
+const MIN_PLAYABLE_SIZE = 32 * 1024
+
+const isPlayableFile = async(path: string) => {
+  const info = await stat(path).catch(() => null)
+  return info != null && info.size >= MIN_PLAYABLE_SIZE
+}
+
+// 播放取源：按基名逐个推进，某个基名下找到可用文件就返回。
+// 与 findLocalDownloadVersions 的差别：
+//   1. 只需要一个能播的文件，不需要完整版本列表，已下载时通常 4 次探测就有结果
+//   2. 跳过体积异常的文件，避免把坏文件交给播放器（真播不了时 isRefresh 重试会回退在线）
+//   3. 某个基名下的文件都不可用时继续往后找，不会因为一处坏文件就把整首判成未下载
+export const findPlayableLocalPath = async(
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
   probe: FileProbe = fileExists,
 ) => {
-  const { audios } = await findLocalDownloadVersions(musicInfo, getDownloadBaseName(musicInfo), probe)
-  if (!audios.length) return null
-  for (const ext of AUDIO_EXT_PREFERENCE) {
-    const audio = audios.find(item => item.ext == ext)
-    if (audio) return audio.path
+  const { savePath: dir } = await getDownloadConfig()
+  const baseName = getDownloadBaseName(musicInfo)
+  for (const base of getCandidateBases(baseName).slice(0, PROBE_BASE_COUNT)) {
+    const audios = await probeBase(dir, base, probe)
+    if (!audios.length) continue
+    // 同一基名下按音质偏好选出要播的文件
+    for (const ext of AUDIO_EXT_PREFERENCE) {
+      const audio = audios.find(item => item.ext == ext)
+      if (audio && await isPlayableFile(audio.path)) return audio.path
+    }
   }
-  return audios[0].path
+  return null
 }
 
 // 获取可删除的音频版本列表（已下载列表项直接使用其文件路径）

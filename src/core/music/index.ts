@@ -17,6 +17,8 @@ import {
   getPicUrl as getLocalPicUrl,
   getLyricInfo as getLocalLyricInfo,
 } from './local'
+// [FORK:download] 已下载歌曲优先播放本地文件
+import { findPlayableLocalPath } from '@/core/download/localFiles'
 
 
 export const getMusicUrl = async({
@@ -37,6 +39,13 @@ export const getMusicUrl = async({
   } else if (musicInfo.source == 'local') {
     return getLocalMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
   } else {
+    // [FORK:download] 已下载到本地的歌曲优先播放本地文件，避免重复拉流
+    // isRefresh 为 true 说明当前地址已被判定不可用（播放出错、加载超时）正在重试，
+    // 此时必须跳过本地，否则会再次拿到同一个本地文件，重试永远回不到在线源
+    if (!isRefresh) {
+      const localPath = await findPlayableLocalPath(musicInfo)
+      if (localPath) return localPath
+    }
     return getOnlineMusicUrl({ musicInfo, isRefresh, quality, onToggleSource, allowToggleSource })
   }
 }
