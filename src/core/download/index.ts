@@ -189,8 +189,10 @@ export const startDownload = async(
     const targetMusicInfo = result.musicInfo
     const actualQuality = result.quality || quality
     const ext = getExtByQuality(actualQuality)
-    const name = targetMusicInfo.name || musicInfo.name
-    const singer = targetMusicInfo.singer || musicInfo.singer
+    // 文件名必须与“已下载检测”同源（检测只读调用方的 musicInfo），
+    // 否则换源下载时用了搜索结果的名字，之后永远扫不到这个文件
+    const name = musicInfo.name
+    const singer = musicInfo.singer
     const albumName = targetMusicInfo.meta.albumName || musicInfo.meta.albumName
 
     if (!await fileExists(config.savePath)) {
