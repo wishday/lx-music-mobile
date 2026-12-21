@@ -77,6 +77,9 @@ export default forwardRef<DownloadQualityModalType>((_props, ref) => {
             <Text size={12} color={theme['c-font-label']} style={styles.tip}>{t('download_quality_tip')}</Text>
             {qualitys.map((item) => {
               const active = selected == item.quality
+              const name = getQualityName(item.quality)
+              // 码率未知时保留档位后缀，避免 320k / 128k 两行都显示成 MP3 无法区分
+              const qualityName = name == 'MP3' && item.bitrateKbps == null ? item.quality : name
               return (
                 <TouchableOpacity
                   key={item.quality}
@@ -85,7 +88,7 @@ export default forwardRef<DownloadQualityModalType>((_props, ref) => {
                   onPress={() => { setSelected(item.quality) }}
                 >
                   <View style={styles.itemInfo}>
-                    <Text size={14} color={active ? theme['c-primary-dark-500'] : theme['c-font']}>{getQualityName(item.quality)}</Text>
+                    <Text size={14} color={active ? theme['c-primary-dark-500'] : theme['c-font']} style={styles.name}>{qualityName}{item.bitrateKbps == null ? '' : `--${item.bitrateKbps} Kbps`}</Text>
                     <Text size={14} color={theme['c-font-label']} style={styles.size}>{item.size ?? '--'}</Text>
                   </View>
                   <Icon
@@ -125,6 +128,10 @@ const styles = createStyle({
   itemInfo: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
+  },
+  name: {
+    flexShrink: 1,
   },
   size: {
     marginLeft: 10,

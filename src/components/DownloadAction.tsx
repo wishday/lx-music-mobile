@@ -9,7 +9,7 @@ import {
   startDownload,
   type DownloadMode,
 } from '@/core/download'
-import { hasLocalDownload } from '@/core/download/localFiles'
+import { getLocalAudioSummary } from '@/core/download/localFiles'
 import DownloadModeModal, { type DownloadModeModalType } from '@/components/DownloadModeModal'
 import DownloadQualityModal, { type DownloadQualityModalType } from '@/components/DownloadQualityModal'
 
@@ -47,8 +47,10 @@ export const useDownloadAction = () => {
       toast(t('download_no_quality_tip'))
       return
     }
-    if (await hasLocalDownload(onlineMusicInfo)) {
+    const localFile = await getLocalAudioSummary(onlineMusicInfo)
+    if (localFile) {
       modeModalRef.current?.show({
+        localFile,
         onChoose: (mode) => {
           showQuality(onlineMusicInfo, qualitys, mode)
         },

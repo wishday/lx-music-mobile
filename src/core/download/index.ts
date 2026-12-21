@@ -12,6 +12,7 @@ import {
   AUDIO_EXTS,
   buildDownloadBaseName,
   createFileProbe,
+  estimateBitrateKbps,
   findLocalDownloadVersions,
   getBaseFromPath,
   getLyricPath,
@@ -28,6 +29,8 @@ export type DownloadMode = 'normal' | 'overwrite' | 'version'
 export interface DownloadQualityItem {
   quality: LX.Quality
   size: string | null
+  // 按 “接口给的文件大小 ÷ 时长” 估算的平均码率，时长或大小缺失时为 null
+  bitrateKbps: number | null
 }
 
 export interface DownloadTaskState {
@@ -49,6 +52,33 @@ export const getMusicKey = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   return `${musicInfo.source}_${musicInfo.id}`
 }
 
+// 把 sizeFormate 生成的 `"28.60 MiB"` 解析回字节数（兼容 kB/MB 这类十进制写法）
+const parseSizeText = (size: string | null) => {
+  if (!size) return 0
+  const match = size.match(/^([\d.]+)\s*(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB|K|M|G|T)?$/i)
+  if (!match) return 0
+  const value = Number(match[1])
+  if (!Number.isFinite(value)) return 0
+  const unit = (match[2] ?? 'B').toLowerCase()
+  const units: Record<string, number> = {
+    b: 1,
+    kib: 1024,
+    mib: 1024 ** 2,
+    gib: 1024 ** 3,
+    tib: 1024 ** 4,
+    kb: 1000,
+    mb: 1000 ** 2,
+    gb: 1000 ** 3,
+    tb: 1000 ** 4,
+    // 旧版歌单 / 自定义音源可能用单字母写法（如 "3.56M"），按二进制换算
+    k: 1024,
+    m: 1024 ** 2,
+    g: 1024 ** 3,
+    t: 1024 ** 4,
+  }
+  return value * (units[unit] ?? 1)
+}
+
 export const getAvailableQualitys = (musicInfo: LX.Music.MusicInfoOnline): DownloadQualityItem[] => {
   const qualitys = musicInfo.meta._qualitys || {}
   const support = global.lx.qualityList[musicInfo.source]
@@ -58,7 +88,10 @@ export const getAvailableQualitys = (musicInfo: LX.Music.MusicInfoOnline): Downl
   })
   // 部分音源没有返回支持的音质列表，此时回退到歌曲自身的音质信息
   if (!list.length) list = QUALITY_ORDER.filter((quality) => !!qualitys[quality])
-  return list.map((quality) => ({ quality, size: qualitys[quality]?.size ?? null }))
+  return list.map((quality) => {
+    const size = qualitys[quality]?.size ?? null
+    return { quality, size, bitrateKbps: estimateBitrateKbps(parseSizeText(size), musicInfo.interval) }
+  })
 }
 
 export const getQualityName = (quality: LX.Quality): string => {
@@ -67,6 +100,11 @@ export const getQualityName = (quality: LX.Quality): string => {
     case 'flac': return 'FLAC'
     case 'ape': return 'APE'
     case 'wav': return 'WAV'
+    // 有损档位下载后统一是 mp3，展示时用格式名
+    case '320k':
+    case '192k':
+    case '128k':
+      return 'MP3'
     default: return quality
   }
 }

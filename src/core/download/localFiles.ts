@@ -208,6 +208,44 @@ export const findPlayableLocalPath = async(
   return null
 }
 
+export interface LocalAudioSummary {
+  fileName: string
+  size: number | null
+  // 按 “文件大小 ÷ 时长” 估算的平均码率（kbps），时长缺失或 stat 失败时为 null
+  bitrateKbps: number | null
+}
+
+// 列表里的时长格式为 "mm:ss" 或 "hh:mm:ss"，解析失败或缺失返回 0
+export const parseInterval = (interval?: string | null) => {
+  if (!interval) return 0
+  return interval.split(':').reduce((total, part) => total * 60 + (Number(part) || 0), 0)
+}
+
+// 平均码率估算：文件大小（字节）× 8 ÷ 时长 ÷ 1000，时长缺失或非法时返回 null
+export const estimateBitrateKbps = (size: number, interval?: string | null) => {
+  const seconds = parseInterval(interval)
+  return size > 0 && seconds > 0 ? Math.round(size * 8 / seconds / 1000) : null
+}
+
+// 弹窗展示用的本地文件信息：文件名、大小与平均码率。
+// 时长取自列表项（interval），缺失时码率为 null，由调用方显示“未知”
+export const getLocalAudioSummary = async(
+  musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
+  probe: FileProbe = fileExists,
+): Promise<LocalAudioSummary | null> => {
+  const path = await findPlayableLocalPath(musicInfo, probe)
+  if (!path) return null
+  // stat 失败时不当作“没有本地文件”，否则调用方会跳过覆盖/新版本选择，
+  // 这里保留摘要并把大小/码率标为未知
+  const info = await stat(path).catch(() => null)
+  const size = info?.size ?? null
+  return {
+    fileName: path.slice(path.lastIndexOf('/') + 1),
+    size,
+    bitrateKbps: size != null ? estimateBitrateKbps(size, toMusicInfo(musicInfo).interval) : null,
+  }
+}
+
 // 获取可删除的音频版本列表（已下载列表项直接使用其文件路径）
 export const getDownloadedAudioVersions = async(
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
