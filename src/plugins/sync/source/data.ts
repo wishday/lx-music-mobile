@@ -152,12 +152,21 @@ export const getActiveKeyFromEntries = (entries: LocalSourceEntry[]) => {
 
 export const getLocalSourceData = async(): Promise<LX.Sync.Source.SourceData> => {
   const view = await getLocalSourceView()
-  const activeKey = getActiveKeyFromEntries(view.entries)
+  const resolvedActiveKey = getActiveKeyFromEntries(view.entries)
   const meta = await getSourceSyncMeta()
+  if (meta.active.key && !resolvedActiveKey) {
+    // 记录中的生效音源在本机不可用（脚本被删除/超限/导入失败）时回声服务端状态，
+    // 避免两端指纹长期不一致导致每次连接都全量同步
+    return {
+      sources: view.sources,
+      activeKey: meta.active.key,
+      activeUpdateTime: meta.active.time,
+    }
+  }
   return {
     sources: view.sources,
-    activeKey,
-    activeUpdateTime: meta.active.key == activeKey ? meta.active.time : 0,
+    activeKey: resolvedActiveKey,
+    activeUpdateTime: meta.active.key == resolvedActiveKey ? meta.active.time : 0,
   }
 }
 
@@ -175,6 +184,7 @@ export const buildSourceDataKey = (data: LX.Sync.Source.SourceData) => {
 const applySourceInfos = async(sources: LX.Sync.Source.SourceInfo[]) => {
   if (!Array.isArray(sources)) return
   const view = await getLocalSourceView()
+  const meta = await getSourceSyncMeta()
   const localMap = new Map<string, LocalSourceEntry>()
   for (const entry of view.entries) {
     if (!localMap.has(entry.key)) localMap.set(entry.key, entry)
@@ -207,11 +217,33 @@ const applySourceInfos = async(sources: LX.Sync.Source.SourceInfo[]) => {
       if (added) localMap.set(key, { id: added.id, info: added, script: info.script, scriptMD5, key })
       continue
     }
+    // 本地更新时间更新时说明本机改动更新，不能被旧数据覆盖
+    const localUpdateTime = meta.items[scriptMD5] ?? 0
+    if (info.updateTime < localUpdateTime) continue
     if (exists.info.allowShowUpdateAlert != info.allowShowUpdateAlert) {
       await setUserApiAllowShowUpdateAlert(exists.id, !!info.allowShowUpdateAlert)
     }
     await setSourceItemUpdateTime(scriptMD5, info.updateTime)
   }
+}
+
+// 远端删除脚本时若删掉了当前生效音源，标记需要向服务端同步“已清除”
+let activeCleared = false
+
+export const consumeActiveCleared = () => {
+  const cleared = activeCleared
+  activeCleared = false
+  return cleared
+}
+
+/**
+ * 被删除的脚本是当前生效音源时，回退到内置音源并记录清除时间
+ */
+const clearActiveSourceIfRemoved = async(removedKeys: Set<string>, activeKeyBeforeRemove: string) => {
+  if (!activeKeyBeforeRemove || !removedKeys.has(activeKeyBeforeRemove)) return
+  setApiSource('')
+  await setSourceActiveRecord('', Date.now())
+  activeCleared = true
 }
 
 /**
@@ -223,21 +255,29 @@ export const applyRemoteActiveSource = async(activeKey: string, activeUpdateTime
   const time = Number.isFinite(activeUpdateTime) ? activeUpdateTime : 0
   if (time < meta.active.time) return
 
-  const currentKey = getActiveKeyFromEntries(await loadLocalSourceEntries())
+  const view = await getLocalSourceView()
+  const currentKey = getActiveKeyFromEntries(view.entries)
   if (currentKey == key) {
     if (time > meta.active.time) await setSourceActiveRecord(key, time)
     return
   }
 
-  const view = await getLocalSourceView()
-  const target = key ? view.entries.find(entry => entry.key == key) : undefined
-  if (key && !target) {
-    // 脚本可能因超限或导入失败而不存在，此时保留本机设置
+  if (!key) {
+    // 远端明确清除了生效音源
+    await setSourceActiveRecord('', time)
+    if (/^user_api/.test(settingState.setting['common.apiSource'])) setApiSource('')
+    return
+  }
+
+  const target = view.entries.find(entry => entry.key == key)
+  if (!target) {
+    // 脚本在本机不可用（超限或导入失败）时回声服务端状态，让两端指纹收敛
     log.warn('remote active source not found', key)
+    await setSourceActiveRecord(key, time)
     return
   }
   await setSourceActiveRecord(key, time)
-  setApiSource(target?.id ?? '')
+  setApiSource(target.id)
 }
 
 export const applyRemoteSourceAdd = async(sources: LX.Sync.Source.SourceInfo[]) => {
@@ -248,8 +288,11 @@ export const applyRemoteSourceRemove = async(keys: string[]) => {
   if (!Array.isArray(keys) || !keys.length) return
   const removeKeys = new Set(keys.filter(key => typeof key == 'string'))
   const view = await getLocalSourceView()
-  const ids = view.entries.filter(entry => removeKeys.has(entry.key)).map(entry => entry.id)
-  if (ids.length) await removeUserApi(ids)
+  const activeKey = getActiveKeyFromEntries(view.entries)
+  const removedEntries = view.entries.filter(entry => removeKeys.has(entry.key))
+  if (!removedEntries.length) return
+  await removeUserApi(removedEntries.map(entry => entry.id))
+  await clearActiveSourceIfRemoved(new Set(removedEntries.map(entry => entry.key)), activeKey)
 }
 
 /**
@@ -268,10 +311,13 @@ export const applyRemoteSourceData = async(data: LX.Sync.Source.SourceData, sent
       .map(info => info.key || buildSourceKey(toMD5(info.script).toLowerCase())),
   )
   const view = await getLocalSourceView()
-  const ids = view.entries
+  const activeKey = getActiveKeyFromEntries(view.entries)
+  const removedEntries = view.entries
     .filter(entry => !remoteKeys.has(entry.key) && (!sentKeys || sentKeys.has(entry.key)))
-    .map(entry => entry.id)
-  if (ids.length) await removeUserApi(ids)
+  if (removedEntries.length) {
+    await removeUserApi(removedEntries.map(entry => entry.id))
+    await clearActiveSourceIfRemoved(new Set(removedEntries.map(entry => entry.key)), activeKey)
+  }
 
   await applyRemoteActiveSource(data.activeKey, data.activeUpdateTime)
   const finalView = await getLocalSourceView()

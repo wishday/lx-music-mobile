@@ -1,4 +1,5 @@
 // fork: 自定义音源同步，这个文件导出的方法将暴露给服务端调用，第一个参数固定为当前 socket 对象
+import { SYNC_CLOSE_CODE } from '@/plugins/sync/constants'
 import log from '../../../log'
 import { buildSourceDataKey, getLocalSourceData } from '../../../source/data'
 import {
@@ -38,11 +39,17 @@ const handler: LX.Sync.ClientSyncHandlerSourceActions<LX.Sync.Socket> = {
 
   async source_sync_finished(socket) {
     logInfo('source:sync:finished')
-    socket.moduleReadys.source = true
-    await registerSourceSyncEvent(socket)
     socket.onClose(() => {
       unregisterSourceSyncEvent()
     })
+    try {
+      await registerSourceSyncEvent(socket)
+    } catch (err) {
+      log.error('register source sync event error', err)
+      socket.close(SYNC_CLOSE_CODE.failed)
+      throw err
+    }
+    socket.moduleReadys.source = true
   },
 }
 

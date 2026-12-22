@@ -1,5 +1,7 @@
 // fork: 自定义音源同步的本地变更推送与远端动作分发
 import { event as userApiEvent } from '@/store/userApi/event'
+import { state as userApiState } from '@/store/userApi'
+import settingState from '@/store/setting/state'
 import { SYNC_CLOSE_CODE } from '../constants'
 import log from '../log'
 import {
@@ -8,11 +10,13 @@ import {
   applyRemoteSourceData,
   applyRemoteSourceRemove,
   buildSourceKey,
+  consumeActiveCleared,
   getActiveKeyFromEntries,
   getLocalSourceData,
   getLocalSourceView,
 } from './data'
 import {
+  getSourceSyncMeta,
   removeUnusedSourceMeta,
   setSourceActiveRecord,
   setSourceItemUpdateTime,
@@ -32,7 +36,14 @@ let checkTimeout: ReturnType<typeof setTimeout> | null = null
 let checking = false
 let applying = false
 let listenersRegistered = false
-let lastSentKeys: Set<string> | null = null
+/**
+ * 服务端已知的音源 key，用于全量数据下发时保护“尚未上报”的本地新增脚本
+ */
+let serverKeys: Set<string> | null = null
+/**
+ * 用户是否主动切换过生效音源（含切回内置音源）
+ */
+let activeChangedByUser = false
 
 const buildSig = (info: LX.UserApi.UserApiInfo) => {
   return [
@@ -58,10 +69,10 @@ const buildBaseline = async(): Promise<Baseline> => {
 }
 
 /**
- * 记录本次已上报给服务端的音源 key，供 set_data 时判断哪些本地脚本不应被删除
+ * 记录本次已上报给服务端的音源 key
  */
 export const setLastSentSourceData = (data: LX.Sync.Source.SourceData) => {
-  lastSentKeys = new Set(data.sources.map(info => info.key))
+  serverKeys = new Set(data.sources.map(info => info.key))
 }
 
 const sendAction = async(action: LX.Sync.Source.ActionList) => {
@@ -75,6 +86,38 @@ const sendAction = async(action: LX.Sync.Source.ActionList) => {
     socket.close(SYNC_CLOSE_CODE.failed)
     throw err
   }
+}
+
+/**
+ * 应用全量数据后，把本地尚未上报的变更补发给服务端
+ */
+const pushUnsyncedLocalChanges = async(appliedData: LX.Sync.Source.SourceData) => {
+  const current = await getLocalSourceData()
+  const incomingKeys = new Set((Array.isArray(appliedData.sources) ? appliedData.sources : []).map(info => info.key))
+  const extra = current.sources.filter(info => !incomingKeys.has(info.key))
+  const activeCleared = consumeActiveCleared()
+  try {
+    if (extra.length) {
+      await sendAction({ action: 'source_add', data: extra })
+      for (const info of extra) serverKeys?.add(info.key)
+    }
+    if (activeCleared || current.activeKey != appliedData.activeKey) {
+      await sendAction({
+        action: 'source_set_active',
+        data: {
+          activeKey: current.activeKey,
+          activeUpdateTime: current.activeUpdateTime,
+        },
+      })
+    }
+  } catch (err) {
+    log.warn('push unsynced source changes error', err)
+  }
+  // eslint-disable-next-line require-atomic-updates
+  serverKeys = new Set([
+    ...incomingKeys,
+    ...current.sources.map(info => info.key),
+  ])
 }
 
 const checkLocalChanges = async() => {
@@ -96,7 +139,21 @@ const checkLocalChanges = async() => {
     }
 
     const activeKey = getActiveKeyFromEntries(view.entries)
-    if (activeKey != currentBaseline.activeKey) await setSourceActiveRecord(activeKey, now)
+    const meta = await getSourceSyncMeta()
+    const apiId = settingState.setting['common.apiSource']
+    const wantUserApi = /^user_api/.test(apiId)
+    const activeApiExists = wantUserApi && userApiState.list.some(info => info.id == apiId)
+    const hasActiveKeyLocally = !!meta.active.key && view.entries.some(entry => entry.key == meta.active.key)
+    // 用户主动切换、生效音源脚本被删除、或切回内置音源时，记录新的生效状态；
+    // 本机不可用（超限/导入失败）的脚本保持回声，避免错误地清除其他设备的设置
+    const needRecordActive = activeChangedByUser ||
+      (!!meta.active.key && wantUserApi && !activeApiExists) ||
+      (!!meta.active.key && !wantUserApi && hasActiveKeyLocally)
+    if (needRecordActive && activeKey != meta.active.key) {
+      await setSourceActiveRecord(activeKey, now)
+    }
+    // eslint-disable-next-line require-atomic-updates
+    activeChangedByUser = false
 
     const data = await getLocalSourceData()
     const added = data.sources.filter(info => currentBaseline.items.get(info.scriptMD5) !== current.get(info.scriptMD5))
@@ -105,8 +162,14 @@ const checkLocalChanges = async() => {
       if (!current.has(scriptMD5)) removedKeys.push(buildSourceKey(scriptMD5))
     }
 
-    if (added.length) await sendAction({ action: 'source_add', data: added })
-    if (removedKeys.length) await sendAction({ action: 'source_remove', data: removedKeys })
+    if (added.length) {
+      await sendAction({ action: 'source_add', data: added })
+      for (const info of added) serverKeys?.add(info.key)
+    }
+    if (removedKeys.length) {
+      await sendAction({ action: 'source_remove', data: removedKeys })
+      for (const key of removedKeys) serverKeys?.delete(key)
+    }
     if (data.activeKey != currentBaseline.activeKey) {
       await sendAction({
         action: 'source_set_active',
@@ -145,6 +208,7 @@ const handleUserApiListChanged = () => {
 
 const handleConfigUpdated = (keys: Array<keyof LX.AppSetting>) => {
   if (!keys.includes('common.apiSource')) return
+  activeChangedByUser = true
   scheduleCheck()
 }
 
@@ -154,30 +218,16 @@ const handleConfigUpdated = (keys: Array<keyof LX.AppSetting>) => {
 export const applyLocalSourceData = async(data: LX.Sync.Source.SourceData) => {
   if (applying) return
   applying = true
-  const keepKeys = lastSentKeys
-  lastSentKeys = null
+  const sentKeys = serverKeys
   try {
-    await applyRemoteSourceData(data, keepKeys)
+    await applyRemoteSourceData(data, sentKeys)
   } catch (err) {
     log.warn('apply remote source data error', err)
   } finally {
     // eslint-disable-next-line require-atomic-updates
     applying = false
-    const current = await getLocalSourceData()
-    // 同步过程中新增的脚本（不在服务端返回的数据里）补发一次
-    const incomingKeys = new Set((Array.isArray(data.sources) ? data.sources : []).map(info => info.key))
-    const extra = current.sources.filter(info => !incomingKeys.has(info.key))
-    if (extra.length) await sendAction({ action: 'source_add', data: extra }).catch(() => {})
-    // 同步过程中用户又切换了生效音源时补发
-    if (current.activeKey != data.activeKey) {
-      await sendAction({
-        action: 'source_set_active',
-        data: {
-          activeKey: current.activeKey,
-          activeUpdateTime: current.activeUpdateTime,
-        },
-      }).catch(() => {})
-    }
+    // 同步过程中本地新增/切换的变更补发一次
+    await pushUnsyncedLocalChanges(data)
     // eslint-disable-next-line require-atomic-updates
     baseline = await buildBaseline()
     scheduleCheck(1000)
@@ -202,7 +252,7 @@ export const handleRemoteSourceAction = async(action: LX.Sync.Source.ActionList)
         await applyRemoteActiveSource(action.data.activeKey, action.data.activeUpdateTime)
         break
       case 'source_data_overwrite':
-        await applyRemoteSourceData(action.data)
+        await applyRemoteSourceData(action.data, serverKeys)
         break
       default:
         break
@@ -212,6 +262,24 @@ export const handleRemoteSourceAction = async(action: LX.Sync.Source.ActionList)
   } finally {
     // eslint-disable-next-line require-atomic-updates
     applying = false
+    if (action.action == 'source_data_overwrite') {
+      await pushUnsyncedLocalChanges(action.data)
+    } else if (consumeActiveCleared()) {
+      // 远端删除了当前生效音源，把“已清除”同步回服务端
+      const current = await getLocalSourceData()
+      await sendAction({
+        action: 'source_set_active',
+        data: {
+          activeKey: current.activeKey,
+          activeUpdateTime: current.activeUpdateTime,
+        },
+      }).catch(() => {})
+    }
+    if (action.action == 'source_add') {
+      for (const info of action.data) serverKeys?.add(info.key)
+    } else if (action.action == 'source_remove') {
+      for (const key of action.data) serverKeys?.delete(key)
+    }
     // eslint-disable-next-line require-atomic-updates
     baseline = await buildBaseline()
     scheduleCheck(1000)
@@ -226,6 +294,8 @@ export const registerSourceSyncEvent = async(socket: LX.Sync.Socket) => {
     listenersRegistered = true
   }
   baseline = await buildBaseline()
+  // eslint-disable-next-line require-atomic-updates
+  serverKeys ??= new Set((await getLocalSourceView()).entries.map(entry => entry.key))
   scheduleCheck()
 }
 
@@ -241,5 +311,5 @@ export const unregisterSourceSyncEvent = () => {
   }
   syncSocket = null
   baseline = null
-  lastSentKeys = null
+  serverKeys = null
 }
