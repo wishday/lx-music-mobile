@@ -21,6 +21,7 @@ declare global {
         moduleReadys: {
           list: boolean
           dislike: boolean
+          source: boolean
         }
 
         onClose: (handler: (err: Error) => (void | Promise<void>)) => () => void
@@ -28,6 +29,7 @@ declare global {
         remote: LX.Sync.ServerSyncActions
         remoteQueueList: LX.Sync.ServerSyncListActions
         remoteQueueDislike: LX.Sync.ServerSyncDislikeActions
+        remoteQueueSource: LX.Sync.ServerSyncSourceActions
       }
 
 

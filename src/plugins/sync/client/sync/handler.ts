@@ -17,6 +17,10 @@ const handler: Omit<LX.Sync.ClientSyncHandlerActions<LX.Sync.Socket>, 'finished'
         if (featureVersion.dislike == supportedFeatures.dislike) {
           features.dislike = { skipSnapshot: false }
         }
+        // fork: source sync
+        if (featureVersion.source == supportedFeatures.source) {
+          features.source = { skipSnapshot: false }
+        }
         return features
       case 'desktop-app':
       default:
