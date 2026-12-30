@@ -263,7 +263,7 @@ export const startDownload = async(
 
     toast(global.i18n.t('download_start_tip', { name }))
     const { promise } = downloadFile(result.url, tempPath, {
-      progressInterval: 3000,
+      progressInterval: 1000,
       connectionTimeout: 20000,
       readTimeout: 60000,
       progress({ contentLength, bytesWritten }) {
