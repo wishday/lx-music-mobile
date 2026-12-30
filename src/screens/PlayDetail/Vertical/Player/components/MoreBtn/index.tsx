@@ -4,6 +4,7 @@ import PlayModeBtn from './PlayModeBtn'
 import MusicAddBtn from './MusicAddBtn'
 import DesktopLyricBtn from './DesktopLyricBtn'
 import DownloadBtn from './DownloadBtn' // [FORK:download]
+import RefreshUrlBtn from './RefreshUrlBtn' // [FORK:refresh-url]
 import CommentBtn from './CommentBtn'
 
 export default () => {
@@ -14,6 +15,8 @@ export default () => {
       {/* [FORK:download] */}
       <DownloadBtn />
       <PlayModeBtn />
+      {/* [FORK:refresh-url] */}
+      <RefreshUrlBtn />
       <CommentBtn />
     </View>
   )

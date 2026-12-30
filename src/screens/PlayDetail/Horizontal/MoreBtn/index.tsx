@@ -3,6 +3,7 @@ import { View } from 'react-native'
 import PlayModeBtn from './PlayModeBtn'
 import MusicAddBtn from './MusicAddBtn'
 import DownloadBtn from './DownloadBtn' // [FORK:download]
+import RefreshUrlBtn from './RefreshUrlBtn' // [FORK:refresh-url]
 import TimeoutExitBtn from './TimeoutExitBtn'
 
 export default () => {
@@ -13,6 +14,8 @@ export default () => {
       {/* [FORK:download] */}
       <DownloadBtn />
       <PlayModeBtn />
+      {/* [FORK:refresh-url] */}
+      <RefreshUrlBtn />
     </View>
   )
 }
